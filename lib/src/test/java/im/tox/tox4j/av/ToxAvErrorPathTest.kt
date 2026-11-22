@@ -166,7 +166,6 @@ class ToxAvErrorPathTest {
                         av.audioSendFrame(
                             ToxFriendNumber(999),
                             pcm,
-                            960L,
                             ToxAvChannels(1),
                             ToxAvSamplingRate(48000),
                         )
@@ -192,41 +191,19 @@ class ToxAvErrorPathTest {
     }
 
     @Test
-    fun audioSendFrame_pcmSizeMismatch_throws() {
-        // pcm must hold sample_count * channels samples.
-        withAvAndFriend { av, friend ->
-            val claimedSamples = 480
-            // Half of what stereo needs.
-            val undersizedPcm = ShortArray(claimedSamples)
-            val ex =
-                assertFailsWith<ToxAvSendFrameException> {
-                    av.audioSendFrame(
-                        friend,
-                        undersizedPcm,
-                        claimedSamples.toLong(),
-                        ToxAvChannels(2),
-                        ToxAvSamplingRate(48000),
-                    )
-                }
-            assertEquals(ToxAvSendFrameException.Code.INVALID, ex.code)
-        }
-    }
-
-    @Test
     fun audioSendFrame_negativeNumbers_throw() {
         // Not a crash: Kotlin has no unsigned numbers here.
         withAvAndFriend { av, friend ->
             val pcm = ShortArray(480)
             val cases =
                 listOf(
-                    Triple(-1L, ToxAvChannels(1), ToxAvSamplingRate(48000)),
-                    Triple(480L, ToxAvChannels(-1), ToxAvSamplingRate(48000)),
-                    Triple(480L, ToxAvChannels(1), ToxAvSamplingRate(-1)),
+                    ToxAvChannels(-1) to ToxAvSamplingRate(48000),
+                    ToxAvChannels(1) to ToxAvSamplingRate(-1),
                 )
-            for ((sampleCount, channels, samplingRate) in cases) {
+            for ((channels, samplingRate) in cases) {
                 val ex =
                     assertFailsWith<ToxAvSendFrameException> {
-                        av.audioSendFrame(friend, pcm, sampleCount, channels, samplingRate)
+                        av.audioSendFrame(friend, pcm, channels, samplingRate)
                     }
                 assertEquals(ToxAvSendFrameException.Code.INVALID, ex.code)
             }

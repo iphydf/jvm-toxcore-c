@@ -85,7 +85,7 @@ class ToxCryptoConcurrencyTest {
                 assertContentEquals(
                     plaintext,
                     ToxCryptoImpl.decrypt(freshKey, cipher),
-                    "concurrent encrypt produced content that doesn't round-trip — UAF symptom",
+                    "concurrent encrypt produced content that doesn't round-trip (UAF symptom)",
                 )
             }
         }

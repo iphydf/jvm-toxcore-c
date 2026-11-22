@@ -2,9 +2,11 @@ package im.tox.tox4j.av.exceptions
 
 import im.tox.tox4j.exceptions.ToxException
 
-class ToxAvAnswerException : ToxException {
+class ToxAvAnswerException(
+    override val code: Code,
+) : ToxException(code) {
     enum class Code {
-        /** Synchronization error occurred. */
+        /** The answer couldn't be made or sent now. Try again later. */
         SYNC,
 
         /** Failed to initialize codecs for call session. Note that codec initiation will fail if there is no receive callback registered for either audio or video. */
@@ -19,8 +21,4 @@ class ToxAvAnswerException : ToxException {
         /** Audio or video bit rate is invalid. */
         INVALID_BIT_RATE,
     }
-
-    constructor(code: Code) : this(code, "")
-
-    constructor(code: Code, message: String) : super(code, message)
 }

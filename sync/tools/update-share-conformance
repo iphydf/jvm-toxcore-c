@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+
+# Copies the share conformance cases from an hs-toxsync checkout, by default
+# the one next to jvm-toxcore-c, into src/test/resources/share/conformance.
+
+set -euo pipefail
+
+SYNC="$(dirname "$0")/.."
+SOURCE="${1:-$SYNC/../../hs-toxsync}"
+
+mkdir -p "$SYNC"/src/test/resources/share/conformance
+rm -f "$SYNC"/src/test/resources/share/conformance/*.json
+cp "$SOURCE"/test/share/conformance/{*.json,README.md} "$SYNC"/src/test/resources/share/conformance/

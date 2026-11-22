@@ -216,6 +216,8 @@ class instance_manager {
 
     // The instance destructor is called inside the critical section entered above.
     auto dying = std::move(instances[instanceNumber - 1]);
+    // Kill the object first. It may write events while it dies.
+    dying.object_p.reset();
   }
 
   /**

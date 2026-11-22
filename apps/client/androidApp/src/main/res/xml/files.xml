@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Other apps may open the files in chats. The camera app writes pictures to `camera/` before we send them. -->
+<paths>
+    <files-path
+        name="files"
+        path="profiles/" />
+    <cache-path
+        name="camera"
+        path="camera/" />
+</paths>

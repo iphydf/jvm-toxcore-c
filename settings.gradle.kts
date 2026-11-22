@@ -1,2 +1,2 @@
 rootProject.name = "tox4j"
-include("lib")
+include("lib", "sync")
