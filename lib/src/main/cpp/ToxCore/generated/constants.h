@@ -25,7 +25,4 @@ checkToxCoreConstants ()
   static_assert (TOX_NOSPAM_SIZE == 4, "Java constant out of sync with C");
   static_assert (TOX_PUBLIC_KEY_SIZE == 32, "Java constant out of sync with C");
   static_assert (TOX_SECRET_KEY_SIZE == 32, "Java constant out of sync with C");
-  static_assert (TOX_VERSION_MAJOR == 0, "Java constant out of sync with C");
-  static_assert (TOX_VERSION_MINOR == 2, "Java constant out of sync with C");
-  static_assert (TOX_VERSION_PATCH == 25, "Java constant out of sync with C");
 }

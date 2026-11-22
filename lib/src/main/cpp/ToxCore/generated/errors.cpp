@@ -128,6 +128,16 @@ HANDLE ("ConferenceTitle", Conference_Title)
   return unhandled ();
 }
 
+HANDLE ("EventsGetBytes", Events_Get_Bytes)
+{
+  switch (error)
+    {
+    success_case (EVENTS_GET_BYTES);
+    failure_case (EVENTS_GET_BYTES, TOO_SMALL);
+    }
+  return unhandled ();
+}
+
 HANDLE ("EventsIterate", Events_Iterate)
 {
   switch (error)

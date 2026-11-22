@@ -100,7 +100,7 @@ class ToxCoreGroupPeerAdminTest {
     @Test
     fun groupSelfGetPeerId_freshGroup_returnsValid() {
         withGroup { tox, group ->
-            tox.groupSelfGetPeerId(group)
+            tox.groupSelfGetPeerNumber(group)
         }
     }
 
@@ -109,7 +109,7 @@ class ToxCoreGroupPeerAdminTest {
         ToxCoreImpl(options).use { tox ->
             val ex =
                 assertFailsWith<ToxGroupSelfQueryException> {
-                    tox.groupSelfGetPeerId(ToxGroupNumber(999))
+                    tox.groupSelfGetPeerNumber(ToxGroupNumber(999))
                 }
             assertEquals(ToxGroupSelfQueryException.Code.GROUP_NOT_FOUND, ex.code)
         }
@@ -118,7 +118,7 @@ class ToxCoreGroupPeerAdminTest {
     @Test
     fun groupPeerGetName_self_returnsFounderName() {
         withGroup { tox, group ->
-            val selfId = tox.groupSelfGetPeerId(group)
+            val selfId = tox.groupSelfGetPeerNumber(group)
             assertEquals("Founder", tox.groupPeerGetName(group, selfId).decodeToString())
         }
     }
@@ -199,7 +199,7 @@ class ToxCoreGroupPeerAdminTest {
     @Test
     fun groupSetIgnore_selfPeer_throwsSelf() {
         withGroup { tox, group ->
-            val selfId = tox.groupSelfGetPeerId(group)
+            val selfId = tox.groupSelfGetPeerNumber(group)
             val ex =
                 assertFailsWith<ToxGroupSetIgnoreException> {
                     tox.groupSetIgnore(group, selfId, true)
@@ -222,7 +222,7 @@ class ToxCoreGroupPeerAdminTest {
     @Test
     fun groupSetRole_selfPeer_throwsSelf() {
         withGroup { tox, group ->
-            val selfId = tox.groupSelfGetPeerId(group)
+            val selfId = tox.groupSelfGetPeerNumber(group)
             val ex =
                 assertFailsWith<ToxGroupSetRoleException> {
                     tox.groupSetRole(group, selfId, ToxGroupRole.USER)
@@ -245,7 +245,7 @@ class ToxCoreGroupPeerAdminTest {
     @Test
     fun groupKickPeer_selfPeer_throwsSelf() {
         withGroup { tox, group ->
-            val selfId = tox.groupSelfGetPeerId(group)
+            val selfId = tox.groupSelfGetPeerNumber(group)
             val ex =
                 assertFailsWith<ToxGroupKickPeerException> {
                     tox.groupKickPeer(group, selfId)
