@@ -8,8 +8,8 @@ object ToxCryptoImpl : ToxCrypto<PassKey> {
 
     override fun passKeyDeriveWithSalt(
         passphrase: ByteArray,
-        salt: ToxPassSalt,
-    ): PassKey = PassKey(ToxCryptoJni.toxPassKeyDeriveWithSalt(passphrase, salt.value))
+        salt: ToxPassSalt?,
+    ): PassKey = PassKey(ToxCryptoJni.toxPassKeyDeriveWithSalt(passphrase, salt?.bytes))
 
     override fun encrypt(
         passKey: PassKey,
@@ -21,7 +21,7 @@ object ToxCryptoImpl : ToxCrypto<PassKey> {
         ciphertext: ByteArray,
     ): ByteArray = ToxCryptoJni.toxPassKeyDecrypt(passKey.instanceNumber, ciphertext)
 
-    override fun getSalt(ciphertext: ByteArray): ToxPassSalt = ToxPassSalt(ToxCryptoJni.toxGetSalt(ciphertext))
+    override fun getSalt(ciphertext: ByteArray?): ToxPassSalt = ToxPassSalt(ToxCryptoJni.toxGetSalt(ciphertext))
 
     override fun isDataEncrypted(data: ByteArray): Boolean = ToxCryptoJni.toxIsDataEncrypted(data)
 

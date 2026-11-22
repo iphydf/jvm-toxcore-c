@@ -28,7 +28,7 @@ interface ToxCrypto<PassKey> {
      */
     fun passKeyDeriveWithSalt(
         passphrase: ByteArray,
-        salt: ToxPassSalt,
+        salt: ToxPassSalt?,
     ): PassKey
 
     /**
@@ -77,7 +77,7 @@ interface ToxCrypto<PassKey> {
      *
      * @return true on success.
      */
-    fun getSalt(ciphertext: ByteArray): ToxPassSalt
+    fun getSalt(ciphertext: ByteArray?): ToxPassSalt
 
     /**
      * Determines whether or not the given data is encrypted by this module.

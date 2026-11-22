@@ -14,8 +14,9 @@ data class ToxOptions(
     val tcpPort: ToxPort = ToxPort(ToxCoreConstants.DEFAULT_TCP_PORT),
     val holePunchingEnabled: Boolean = true,
     val savedata: SavedataOptions.Type = SavedataOptions.None,
+    /** Whether `iterate` returns `ToxCoreEvent.Log` events. */
+    val logCallback: Boolean = false,
     val experimentalOwnedData: Boolean = false,
-    val experimentalThreadSafety: Boolean = false,
     val experimentalGroupsPersistence: Boolean = false,
     val experimentalDisableDns: Boolean = false,
 )
