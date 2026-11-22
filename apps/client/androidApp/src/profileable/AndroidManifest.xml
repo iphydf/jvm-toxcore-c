@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Profilers like Perfetto need this, as this build isn't debuggable. -->
+    <application>
+        <profileable android:shell="true" />
+    </application>
+</manifest>

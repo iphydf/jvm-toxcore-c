@@ -1,9 +1,6 @@
-load("@protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
-load("@protobuf//bazel:java_proto_library.bzl", "java_proto_library")
-load("@protobuf//bazel:proto_library.bzl", "proto_library")
-load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
-load("@rules_kotlin//kotlin:lint.bzl", "ktlint_fix", "ktlint_test")
+load("@rules_kotlin//kotlin:lint.bzl", "ktlint_config", "ktlint_fix", "ktlint_test")
 load("//jvm-toxcore-c:tox4j_test.bzl", "tox4j_test")
 load("//tools/project:build_defs.bzl", "project")
 
@@ -15,7 +12,7 @@ genrule(
         "@platforms//os:freebsd": ["@bazel_tools//tools/jdk:jni_md_header-freebsd"],
         "@platforms//os:linux": ["@bazel_tools//tools/jdk:jni_md_header-linux"],
         "@platforms//os:osx": ["@bazel_tools//tools/jdk:jni_md_header-darwin"],
-        "@platforms//os:windows": ["@bazel_tools//tools/jdk:jni_md_header-windows"],
+        "@platforms//os:windows": ["lib/src/main/cpp/win32/jni_md.h"],
     }),
     outs = ["lib/src/main/cpp/jni_md.h"],
     cmd = "cp -f $< $@",
@@ -30,54 +27,90 @@ genrule(
     tags = ["java"],
 )
 
-proto_library(
-    name = "jni_proto",
-    srcs = [
-        "lib/src/main/proto/Av.proto",
-        "lib/src/main/proto/Core.proto",
+cc_library(
+    name = "tox4j_jni",
+    srcs = glob([
+        "lib/src/main/cpp/**/*.cpp",
+        "lib/src/main/cpp/**/*.h",
+    ]) + select({
+        "@platforms//os:android": [],
+        "//conditions:default": [
+            ":lib/src/main/cpp/jni.h",
+            ":lib/src/main/cpp/jni_md.h",
+        ],
+    }),
+    includes = ["lib/src/main/cpp"],
+    tags = ["java"],
+    deps = [
+        "//c-toxcore",
+        "@libsodium",
     ],
-    tags = ["java"],
-)
-
-cc_proto_library(
-    name = "jni_cc_proto",
-    tags = ["java"],
-    deps = [":jni_proto"],
-)
-
-java_proto_library(
-    name = "jni_java_proto",
-    tags = ["java"],
-    deps = [":jni_proto"],
+    alwayslink = True,
 )
 
 cc_binary(
     name = "libtox4j-c.so",
-    srcs = glob([
-        "lib/src/main/cpp/**/*.cpp",
-        "lib/src/main/cpp/**/*.h",
-    ]) + [
-        ":lib/src/main/cpp/jni.h",
-        ":lib/src/main/cpp/jni_md.h",
-    ],
-    includes = [
-        "lib/src/main/cpp",
-        "lib/src/main/proto",
-    ],
     linkopts = select({
-        "@platforms//os:freebsd": ["-Wl,--version-script,$(location lib/src/main/cpp/libtox4j-c.ld)"],
-        "@platforms//os:linux": ["-Wl,--version-script,$(location lib/src/main/cpp/libtox4j-c.ld)"],
-        "@platforms//os:osx": [],
-        "@platforms//os:windows": [],
+        "@platforms//os:android": [
+            "-Wl,-z,max-page-size=16384",
+            "-Wl,--version-script,$(execpath lib/src/main/cpp/libtox4j-c.ld)",
+        ],
+        "@platforms//os:freebsd": ["-Wl,--version-script,$(execpath lib/src/main/cpp/libtox4j-c.ld)"],
+        "@platforms//os:linux": ["-Wl,--version-script,$(execpath lib/src/main/cpp/libtox4j-c.ld)"],
+        "//conditions:default": [],
     }),
     linkshared = True,
     tags = ["java"],
     visibility = ["//visibility:public"],
     deps = [
         "lib/src/main/cpp/libtox4j-c.ld",
-        ":jni_cc_proto",
-        "//c-toxcore",
-        "@libsodium",
+        ":tox4j_jni",
+    ],
+)
+
+cc_binary(
+    name = "libtox4j-c.dylib",
+    linkshared = True,
+    tags = ["java"],
+    target_compatible_with = ["@platforms//os:osx"],
+    visibility = ["//visibility:public"],
+    deps = [":tox4j_jni"],
+)
+
+cc_binary(
+    name = "tox4j-c.dll",
+    # zig-cross enables fully_static_link (-static), which makes zig emit an ar
+    # archive instead of a PE DLL when combined with -shared.
+    features = ["-fully_static_link"],
+    linkshared = True,
+    tags = ["java"],
+    target_compatible_with = ["@platforms//os:windows"],
+    visibility = ["//visibility:public"],
+    deps = [":tox4j_jni"],
+)
+
+alias(
+    name = "native_lib",
+    actual = select({
+        "@platforms//os:osx": ":libtox4j-c.dylib",
+        "@platforms//os:windows": ":tox4j-c.dll",
+        "//conditions:default": ":libtox4j-c.so",
+    }),
+    tags = ["java"],
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "event_writer_test",
+    size = "small",
+    srcs = [
+        "lib/src/main/cpp/util/event_writer.h",
+        "lib/src/test/cpp/event_writer_test.cc",
+    ],
+    includes = ["lib/src/main/cpp"],
+    deps = [
+        "@com_google_googletest//:gtest",
+        "@com_google_googletest//:gtest_main",
     ],
 )
 
@@ -87,10 +120,11 @@ kt_jvm_library(
         "lib/src/main/**/*.java",
         "lib/src/main/**/*.kt",
     ]),
-    data = ["libtox4j-c.so"],
+    data = [":native_lib"],
+    resource_strip_prefix = "jvm-toxcore-c/lib/src/main/resources",
+    resources = glob(["lib/src/main/resources/**"]),
     tags = ["java"],
     visibility = ["//visibility:public"],
-    deps = [":jni_java_proto"],
 )
 
 tox4j_test(
@@ -169,11 +203,6 @@ tox4j_test(
 )
 
 tox4j_test(
-    name = "ToxAvEventDispatchTest",
-    package = "im.tox.tox4j.impl.jni",
-)
-
-tox4j_test(
     name = "AvValueClassTest",
     package = "im.tox.tox4j.av.data",
 )
@@ -184,22 +213,12 @@ tox4j_test(
 )
 
 tox4j_test(
-    name = "ToxCoreEventDispatchTest",
-    package = "im.tox.tox4j.impl.jni",
-)
-
-tox4j_test(
     name = "ToxCryptoJniNullGuardTest",
     package = "im.tox.tox4j.impl.jni",
 )
 
 tox4j_test(
     name = "ToxJniEnumOrdinalsTest",
-    package = "im.tox.tox4j.impl.jni",
-)
-
-tox4j_test(
-    name = "ToxProtoEnumAlignmentTest",
     package = "im.tox.tox4j.impl.jni",
 )
 
@@ -239,6 +258,16 @@ tox4j_test(
 )
 
 tox4j_test(
+    name = "ToxAvCallControlTest",
+    size = "large",
+    srcs = [
+        "lib/src/test/java/im/tox/tox4j/av/ToxAvCallControlTest.kt",
+        "lib/src/test/java/im/tox/tox4j/e2e/Tox4jHarness.kt",
+    ],
+    package = "im.tox.tox4j.av",
+)
+
+tox4j_test(
     name = "Tox4jIntegrationTest",
     # Slow (toxes connecting over loopback), so it only runs when named.
     size = "medium",
@@ -262,9 +291,16 @@ tox4j_test(
     ],
 )
 
+ktlint_config(
+    name = "ktlint_config",
+    editorconfig = ".editorconfig",
+    visibility = [":__subpackages__"],
+)
+
 ktlint_fix(
     name = "ktlint_fix",
     srcs = glob(["**/*.kt"]),
+    config = ":ktlint_config",
     tags = ["java"],
 )
 
@@ -272,5 +308,6 @@ ktlint_test(
     name = "ktlint_test",
     size = "medium",
     srcs = glob(["**/*.kt"]),
+    config = ":ktlint_config",
     tags = ["java"],
 )

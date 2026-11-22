@@ -1,6 +1,5 @@
 package im.tox.tox4j.core
 
-import im.tox.tox4j.core.callbacks.ToxCoreEventListener
 import im.tox.tox4j.core.options.ToxOptions
 import im.tox.tox4j.exceptions.ToxKilledException
 import im.tox.tox4j.impl.jni.ToxCoreImpl
@@ -12,22 +11,12 @@ import kotlin.test.assertTrue
 class ToxCoreIterateTest {
     private val options = ToxOptions(localDiscoveryEnabled = false)
 
-    private object Noop : ToxCoreEventListener<Int>
-
     @Test
-    fun iterate_returnsStateUnchanged() {
+    fun iterate_manyTimes_reportsNoFriendEvents() {
+        // We have no friends, so only the self connection status can change.
         ToxCoreImpl(options).use { tox ->
-            val result = tox.iterate(Noop, 42)
-            assertEquals(42, result)
-        }
-    }
-
-    @Test
-    fun iterate_manyTimes_stable() {
-        ToxCoreImpl(options).use { tox ->
-            var state = 0
-            repeat(50) { state = tox.iterate(Noop, state) }
-            assertEquals(0, state)
+            val events = List(50) { tox.iterate() }.flatten()
+            assertEquals(emptyList(), events.filterNot { it is ToxCoreEvent.SelfConnectionStatus })
         }
     }
 
@@ -35,7 +24,7 @@ class ToxCoreIterateTest {
     fun iterate_afterClose_throws() {
         val tox = ToxCoreImpl(options)
         tox.close()
-        assertFailsWith<ToxKilledException> { tox.iterate(Noop, 0) }
+        assertFailsWith<ToxKilledException> { tox.iterate() }
     }
 
     @Test
@@ -62,22 +51,30 @@ class ToxCoreIterateTest {
     }
 
     @Test
-    fun iterate_withSelfConnectionStatusListener_isInvokedAtMostOnce() {
-        // When it's delivered isn't fixed, but with no peers there's at most one call.
-        var calls = 0
-        val handler =
-            object : ToxCoreEventListener<Int> {
-                override fun selfConnectionStatus(
-                    connectionStatus: im.tox.tox4j.core.enums.ToxConnection,
-                    state: Int,
-                ): Int {
-                    calls += 1
-                    return state
-                }
-            }
+    fun iterate_withoutLogCallback_returnsNoLogs() {
         ToxCoreImpl(options).use { tox ->
-            tox.iterate(handler, 0)
-            assertTrue(calls <= 1, "selfConnectionStatus fired $calls times in one iterate")
+            val events = List(50) { tox.iterate() }.flatten()
+            assertEquals(emptyList(), events.filterIsInstance<ToxCoreEvent.Log>())
+        }
+    }
+
+    @Test
+    fun iterate_withLogCallback_returnsWhatNewLogged() {
+        // Bazel builds toxcore with all logging on. Creating an instance logs
+        // where it listens.
+        ToxCoreImpl(options.copy(logCallback = true)).use { tox ->
+            val logs = tox.iterate().filterIsInstance<ToxCoreEvent.Log>()
+            assertTrue(logs.isNotEmpty(), "no logs from creating the instance")
+            assertTrue(logs.all { it.file.isNotEmpty() && it.func.isNotEmpty() && it.line > 0 }, "a log has no origin")
+        }
+    }
+
+    @Test
+    fun iterate_selfConnectionStatus_atMostOnce() {
+        // We can't know when the status changes, but with no peers, it can't change twice in one iterate.
+        ToxCoreImpl(options).use { tox ->
+            val calls = tox.iterate().count { it is ToxCoreEvent.SelfConnectionStatus }
+            assertTrue(calls <= 1, "selfConnectionStatus came $calls times in one iterate")
         }
     }
 }

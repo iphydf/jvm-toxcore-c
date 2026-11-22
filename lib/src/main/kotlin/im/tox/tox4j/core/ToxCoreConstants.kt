@@ -110,29 +110,6 @@ object ToxCoreConstants {
     /** The size of a Tox Secret Key in bytes. */
     const val SECRET_KEY_SIZE = 32
 
-    /**
-     * The major version number.
-     *
-     * Incremented when the API or ABI changes in an incompatible way.
-     *
-     * The function variants of these constants return the version number of the library. They can be used to display the Tox library version or to check whether the client is compatible with the dynamically linked version of Tox.
-     */
-    const val VERSION_MAJOR = 0
-
-    /**
-     * The minor version number.
-     *
-     * Incremented when functionality is added without  breaking the API or ABI. Set to 0 when the major version number is incremented.
-     */
-    const val VERSION_MINOR = 2
-
-    /**
-     * The patch or revision number.
-     *
-     * Incremented when bugfixes are applied without changing any functionality or API or ABI.
-     */
-    const val VERSION_PATCH = 25
-
     /** Default port for HTTP proxies. */
     const val DEFAULT_PROXY_PORT: Int = 8080
 

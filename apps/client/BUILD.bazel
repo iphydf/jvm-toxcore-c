@@ -1,0 +1,284 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_java//java:java_single_jar.bzl", "java_single_jar")
+load("@rules_kotlin//kotlin:core.bzl", "kt_compiler_plugin")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_binary", "kt_jvm_library", "kt_jvm_test")
+load("@rules_kotlin//kotlin:lint.bzl", "ktlint_fix", "ktlint_test")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//tools/android:defs.bzl", "android_apk")
+load("//tools/app:defs.bzl", "app")
+
+exports_files([
+    "ktox_android_maven_install.json",
+    "ktox_maven_install.json",
+])
+
+kt_compiler_plugin(
+    name = "compose_compiler",
+    id = "androidx.compose.compiler.plugins.kotlin",
+    target_embedded_compiler = True,
+    deps = ["@ktox_maven//:org_jetbrains_kotlin_kotlin_compose_compiler_plugin_embeddable"],
+)
+
+kt_jvm_library(
+    name = "shared",
+    srcs = glob(["shared/src/commonMain/kotlin/**/*.kt"]),
+    plugins = [":compose_compiler"],
+    tags = ["java"],
+    deps = [
+        "//jvm-toxcore-c",
+        "//jvm-toxcore-c/sync:toxsync",
+        "@ktox_maven//:androidx_sqlite_sqlite_bundled_jvm",
+        "@ktox_maven//:androidx_sqlite_sqlite_jvm",
+        "@ktox_maven//:com_google_zxing_core",
+        "@ktox_maven//:org_jetbrains_compose_foundation_foundation_desktop",
+        "@ktox_maven//:org_jetbrains_compose_material3_material3_desktop",
+        "@ktox_maven//:org_jetbrains_compose_material_material_icons_core_desktop",
+        "@ktox_maven//:org_jetbrains_compose_runtime_runtime_desktop",
+        "@ktox_maven//:org_jetbrains_compose_ui_ui_desktop",
+        "@ktox_maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core_jvm",
+    ],
+)
+
+cc_binary(
+    name = "libktox-v4l2.so",
+    srcs = ["native/v4l2.c"],
+    linkshared = True,
+    tags = ["java"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@bazel_tools//tools/jdk:jni"],
+)
+
+kt_jvm_library(
+    name = "desktop",
+    srcs = glob(["desktopApp/src/main/kotlin/**/*.kt"]),
+    plugins = [":compose_compiler"],
+    resource_strip_prefix = "jvm-toxcore-c/apps/client/desktopApp/src/main/resources",
+    resources = glob(["desktopApp/src/main/resources/**"]),
+    tags = ["java"],
+    deps = [
+        ":shared",
+        "//jvm-toxcore-c",
+        "@ktox_maven//:org_jetbrains_compose_foundation_foundation_desktop",
+        "@ktox_maven//:org_jetbrains_compose_material3_material3_desktop",
+        "@ktox_maven//:org_jetbrains_compose_runtime_runtime_desktop",
+        "@ktox_maven//:org_jetbrains_compose_ui_ui_desktop",
+        "@ktox_maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core_jvm",
+        "@ktox_maven//:org_jetbrains_kotlinx_kotlinx_coroutines_swing",
+    ] + select({
+        "//tools/config:linux-x86_64": ["@ktox_maven//:org_jetbrains_compose_desktop_desktop_jvm_linux_x64"],
+        "//tools/config:macos": ["@ktox_maven//:org_jetbrains_compose_desktop_desktop_jvm_macos_x64"],
+        "//tools/config:macos-arm64": ["@ktox_maven//:org_jetbrains_compose_desktop_desktop_jvm_macos_arm64"],
+        "//tools/config:windows-x86_64": ["@ktox_maven//:org_jetbrains_compose_desktop_desktop_jvm_windows_x64"],
+    }),
+)
+
+kt_jvm_binary(
+    name = "ktox_jvm",
+    data = ["//jvm-toxcore-c:native_lib"] + select({
+        "//tools/config:linux": [":libktox-v4l2.so"],
+        "//conditions:default": [],
+    }),
+    jvm_flags = select({
+        "//tools/config:linux": ["-Djava.library.path=jvm-toxcore-c:jvm-toxcore-c/apps/client"],
+        "//conditions:default": ["-Djava.library.path=jvm-toxcore-c"],
+    }),
+    main_class = "chat.tox.ktox.MainKt",
+    tags = ["java"],
+    runtime_deps = [":desktop"],
+)
+
+# Bazel's Windows java_launcher.cc relies on MSVC-only ofstream(wstring)
+# constructors and fails under zig-cc/libc++. Build a self-contained runnable
+# JAR alongside tox4j-c.dll instead.
+java_single_jar(
+    name = "ktox_jar",
+    deploy_manifest_lines = ["Main-Class: chat.tox.ktox.MainKt"],
+    tags = ["java"],
+    deps = [":desktop"],
+)
+
+filegroup(
+    name = "ktox_windows",
+    srcs = [
+        ":ktox_jar",
+        "//jvm-toxcore-c:tox4j-c.dll",
+    ],
+    tags = [
+        "java",
+        "manual",
+    ],
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+sh_binary(
+    name = "ktox",
+    srcs = ["ktox.sh"],
+    args = [
+        "$(rootpath @jdk21//:java)",
+        "$(rootpath @libgl//:libGL)",
+        "$(rootpath :ktox_jvm)",
+    ],
+    data = [
+        ":ktox_jvm",
+        "@jdk21//:java",
+        "@libgl//:libGL",
+    ],
+    tags = [
+        "java",
+        "manual",
+    ],
+)
+
+[kt_jvm_test(
+    name = test,
+    size = size,
+    srcs = ["shared/src/jvmTest/kotlin/chat/tox/ktox/%s.kt" % f for f in [test] + helpers],
+    associates = [":shared"],
+    jvm_flags = ["-Djava.library.path=jvm-toxcore-c"],
+    tags = ["java"],
+    test_class = "chat.tox.ktox." + test,
+    deps = [
+        "//jvm-toxcore-c",
+        "//jvm-toxcore-c/sync:toxsync",
+        "@ktox_maven//:org_jetbrains_compose_runtime_runtime_desktop",
+        "@ktox_maven//:org_jetbrains_compose_ui_ui_desktop",
+        "@ktox_maven//:org_jetbrains_kotlin_kotlin_test_junit",
+        "@ktox_maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core_jvm",
+    ],
+) for test, size, helpers in [
+    (
+        "BackupTest",
+        "medium",
+        [
+            "StrictConnection",
+            "TestPhone",
+            "TestPlatform",
+        ],
+    ),
+    ("IdenticonTest", "small", []),
+    ("ProfilesTest", "small", []),
+    ("QoiTest", "small", []),
+    ("SaveTest", "small", []),
+    ("MessageTextTest", "small", []),
+    ("SplitMessageTest", "medium", []),
+    (
+        "StoreTest",
+        "medium",
+        [
+            "StrictConnection",
+            "TestKeys",
+        ],
+    ),
+    (
+        "ToxClientTest",
+        "enormous",
+        [
+            "StrictConnection",
+            "TestPlatform",
+            "TestNetwork",
+        ],
+    ),
+    (
+        "LinkedClientTest",
+        "enormous",
+        [
+            "StrictConnection",
+            "TestPlatform",
+            "TestHome",
+            "TestNetwork",
+        ],
+    ),
+    (
+        "HomeSideTest",
+        "small",
+        [
+            "StrictConnection",
+            "TestKeys",
+            "TestPlatform",
+        ],
+    ),
+    (
+        "HomeTest",
+        "enormous",
+        [
+            "StrictConnection",
+            "TestPlatform",
+            "TestNetwork",
+        ],
+    ),
+]]
+
+KT_SRCS = glob(["*/src/**/*.kt"])
+
+ktlint_fix(
+    name = "ktlint_fix",
+    srcs = KT_SRCS,
+    config = "//jvm-toxcore-c:ktlint_config",
+    tags = ["java"],
+)
+
+ktlint_test(
+    name = "ktlint_test",
+    size = "medium",
+    srcs = KT_SRCS,
+    config = "//jvm-toxcore-c:ktlint_config",
+    tags = ["java"],
+)
+
+genrule(
+    name = "android_build_config",
+    outs = ["chat/tox/ktox/BuildConfig.kt"],
+    cmd = 'printf "package chat.tox.ktox\\nobject BuildConfig { const val COMMIT = \\"bazel\\" }\\n" > $@',
+    tags = ["java"],
+    target_compatible_with = ["@platforms//os:android"],
+)
+
+android_apk(
+    name = "apk",
+    out = "ktox.apk",
+    abis = [
+        "arm64-v8a",
+        "armeabi-v7a",
+    ],
+    jvm_target = 21,
+    kotlin_plugins = [":compose_compiler"],
+    kotlin_srcs = glob([
+        "shared/src/commonMain/kotlin/**/*.kt",
+        "androidApp/src/main/kotlin/**/*.kt",
+    ]) + [":android_build_config"],
+    libraries = [
+        "//jvm-toxcore-c",
+        "//jvm-toxcore-c/sync:toxsync",
+        "@ktox_android_maven//:androidx_activity_activity_compose",
+        "@ktox_android_maven//:androidx_compose_foundation_foundation_android",
+        "@ktox_android_maven//:androidx_compose_material3_material3_android",
+        "@ktox_android_maven//:androidx_compose_material_material_icons_core_android",
+        "@ktox_android_maven//:androidx_compose_runtime_runtime_android",
+        "@ktox_android_maven//:androidx_compose_ui_ui_android",
+        "@ktox_android_maven//:androidx_sqlite_sqlite_android",
+        "@ktox_android_maven//:androidx_sqlite_sqlite_bundled_android",
+        "@ktox_android_maven//:androidx_sqlite_sqlite_framework_android",
+        "@ktox_android_maven//:com_google_zxing_core",
+        "@ktox_android_maven//:net_zetetic_sqlcipher_android",
+        "@ktox_android_maven//:org_jetbrains_kotlinx_kotlinx_coroutines_android",
+        "@ktox_android_maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core_jvm",
+    ],
+    manifest = "androidApp/src/main/AndroidManifest.xml",
+    min_sdk = 29,
+    native_libs = ["//jvm-toxcore-c:libtox4j-c.so.stripped"],
+    package = "chat.tox.ktox",
+    resources = glob(["androidApp/src/main/res/**"]),
+    tags = ["java"],
+    target_sdk = 36,
+    version_code = 1,
+    version_name = "0.0.1",
+)
+
+app(
+    name = "app",
+    android = ":apk",
+    app_name = "ktox",
+    linux = ":ktox",
+    macos = ":ktox_jvm",
+    windows = ":ktox_windows",
+)

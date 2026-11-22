@@ -66,6 +66,7 @@ public final class ToxCoreJni {
     static native int toxConferencePeerCount(int instanceNumber, int conferenceNumber) throws ToxConferencePeerQueryException;
     static native int toxConferenceOfflinePeerCount(int instanceNumber, int conferenceNumber) throws ToxConferencePeerQueryException;
     static native void toxConferenceSetMaxOffline(int instanceNumber, int conferenceNumber, int maxOffline) throws ToxConferenceSetMaxOfflineException;
+    static native void toxConferenceInvite(int instanceNumber, int friendNumber, int conferenceNumber) throws ToxConferenceInviteException;
     static native int toxConferenceJoin(int instanceNumber, int friendNumber, byte[] cookie) throws ToxConferenceJoinException;
     static native void toxConferenceSendMessage(int instanceNumber, int conferenceNumber, int type, byte[] message) throws ToxConferenceSendMessageException;
     static native byte[] toxConferenceGetTitle(int instanceNumber, int conferenceNumber) throws ToxConferenceTitleException;
@@ -79,7 +80,11 @@ public final class ToxCoreJni {
     static native byte[] toxConferencePeerGetName(int instanceNumber, int conferenceNumber, int peerNumber) throws ToxConferencePeerQueryException;
     static native byte[] toxConferencePeerGetPublicKey(int instanceNumber, int conferenceNumber, int peerNumber) throws ToxConferencePeerQueryException;
     static native boolean toxConferencePeerNumberIsOurs(int instanceNumber, int conferenceNumber, int peerNumber) throws ToxConferencePeerQueryException;
+    static native void toxFileControl(int instanceNumber, int friendNumber, int fileNumber, int control) throws ToxFileControlException;
+    static native void toxFileSeek(int instanceNumber, int friendNumber, int fileNumber, long position) throws ToxFileSeekException;
+    static native byte[] toxFileGetFileId(int instanceNumber, int friendNumber, int fileNumber) throws ToxFileGetException;
     static native int toxFileSend(int instanceNumber, int friendNumber, int kind, long fileSize, byte[] fileId, byte[] filename) throws ToxFileSendException;
+    static native void toxFileSendChunk(int instanceNumber, int friendNumber, int fileNumber, long position, byte[] data) throws ToxFileSendChunkException;
     static native int toxFriendAdd(int instanceNumber, byte[] address, byte[] message) throws ToxFriendAddException;
     static native int toxFriendAddNorequest(int instanceNumber, byte[] publicKey) throws ToxFriendAddException;
     static native void toxFriendDelete(int instanceNumber, int friendNumber) throws ToxFriendDeleteException;
@@ -88,6 +93,7 @@ public final class ToxCoreJni {
     static native byte[] toxFriendGetPublicKey(int instanceNumber, int friendNumber) throws ToxFriendGetPublicKeyException;
     static native long toxFriendGetLastOnline(int instanceNumber, int friendNumber) throws ToxFriendGetLastOnlineException;
     static native boolean toxFriendGetTyping(int instanceNumber, int friendNumber) throws ToxFriendQueryException;
+    static native void toxSelfSetTyping(int instanceNumber, int friendNumber, boolean typing) throws ToxSetTypingException;
     static native int toxFriendSendMessage(int instanceNumber, int friendNumber, int type, byte[] message) throws ToxFriendSendMessageException;
     static native void toxFriendSendLossyPacket(int instanceNumber, int friendNumber, byte[] data) throws ToxFriendCustomPacketException;
     static native void toxFriendSendLosslessPacket(int instanceNumber, int friendNumber, byte[] data) throws ToxFriendCustomPacketException;
@@ -101,7 +107,7 @@ public final class ToxCoreJni {
     static native void toxGroupSelfSetStatus(int instanceNumber, int groupNumber, int status) throws ToxGroupSelfStatusSetException;
     static native int toxGroupSelfGetStatus(int instanceNumber, int groupNumber) throws ToxGroupSelfQueryException;
     static native int toxGroupSelfGetRole(int instanceNumber, int groupNumber) throws ToxGroupSelfQueryException;
-    static native int toxGroupSelfGetPeerId(int instanceNumber, int groupNumber) throws ToxGroupSelfQueryException;
+    static native int toxGroupSelfGetPeerNumber(int instanceNumber, int groupNumber) throws ToxGroupSelfQueryException;
     static native byte[] toxGroupSelfGetPublicKey(int instanceNumber, int groupNumber) throws ToxGroupSelfQueryException;
     static native void toxGroupSetTopic(int instanceNumber, int groupNumber, byte[] topic) throws ToxGroupTopicSetException;
     static native byte[] toxGroupGetTopic(int instanceNumber, int groupNumber) throws ToxGroupStateQueryException;
@@ -131,7 +137,10 @@ public final class ToxCoreJni {
     static native int toxGroupPeerGetRole(int instanceNumber, int groupNumber, int peerNumber) throws ToxGroupPeerQueryException;
     static native int toxGroupPeerGetConnectionStatus(int instanceNumber, int groupNumber, int peerNumber) throws ToxGroupPeerQueryException;
     static native byte[] toxGroupPeerGetPublicKey(int instanceNumber, int groupNumber, int peerNumber) throws ToxGroupPeerQueryException;
-    static native int toxNew(byte[] options) throws ToxNewException;
+    static native int toxVersionMajor();
+    static native int toxVersionMinor();
+    static native int toxVersionPatch();
+    static native int toxNew(boolean ipv6Enabled, boolean udpEnabled, boolean localDiscoveryEnabled, boolean dhtAnnouncementsEnabled, int proxyType, String proxyHost, int proxyPort, int startPort, int endPort, int tcpPort, boolean holePunchingEnabled, int savedataType, byte[] savedata, boolean logCallback, boolean experimentalOwnedData, boolean experimentalGroupsPersistence, boolean experimentalDisableDns) throws ToxNewException;
     static native void toxKill(int instanceNumber);
     static native byte[] toxGetSavedata(int instanceNumber);
     static native void toxBootstrap(int instanceNumber, String host, int port, byte[] publicKey) throws ToxBootstrapException;
@@ -150,12 +159,6 @@ public final class ToxCoreJni {
     static native void toxSelfSetStatus(int instanceNumber, int status);
     static native int toxSelfGetStatus(int instanceNumber);
     static native int[] toxSelfGetFriendList(int instanceNumber);
-    static native void toxSelfSetTyping(int instanceNumber, int friendNumber, boolean typing) throws ToxSetTypingException;
-    static native void toxFileControl(int instanceNumber, int friendNumber, int fileNumber, int control) throws ToxFileControlException;
-    static native void toxFileSeek(int instanceNumber, int friendNumber, int fileNumber, long position) throws ToxFileSeekException;
-    static native byte[] toxFileGetFileId(int instanceNumber, int friendNumber, int fileNumber) throws ToxFileGetException;
-    static native void toxFileSendChunk(int instanceNumber, int friendNumber, int fileNumber, long position, byte[] data) throws ToxFileSendChunkException;
-    static native void toxConferenceInvite(int instanceNumber, int friendNumber, int conferenceNumber) throws ToxConferenceInviteException;
     static native int[] toxConferenceGetChatlist(int instanceNumber);
     static native byte[] toxSelfGetDhtId(int instanceNumber);
     static native int toxSelfGetUdpPort(int instanceNumber) throws ToxGetPortException;
