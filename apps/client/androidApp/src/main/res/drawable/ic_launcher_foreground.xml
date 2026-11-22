@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- logo.svg's padlock and 'K, in the middle of the adaptive icon like there. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="400"
+    android:viewportHeight="400">
+    <group
+        android:pivotX="128"
+        android:pivotY="128"
+        android:scaleX="0.729167"
+        android:scaleY="0.729167"
+        android:translateX="72"
+        android:translateY="66.444">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M128.06,-0.25C97.04,-0.25 66,20.5 66,62l0,30 -16,0c-17.94,0 -29,12.35 -29,30l0,104c0,18.08 11.94,29.94 30,30l154,0.5c17.98,0.06 30,-12.48 30,-30.5l0,-104c0,-17.94 -12.07,-30.58 -30,-30l-15,0 0.03,-30C190.08,20.5 159.08,-0.25 128.06,-0.25ZM128,25c21.06,0 36,15.48 36,35 0,20.47 -8,40 -36,50 5,-8 7,-11 8,-19C107,94 92,78.8 92,60 92,41.2 106.94,25 128,25Z" />
+    </group>
+    <group
+        android:pivotX="200"
+        android:pivotY="200"
+        android:scaleX="1.0482"
+        android:scaleY="1.0482"
+        android:translateX="0.11"
+        android:translateY="-4.85">
+        <path
+            android:fillColor="#5531C9"
+            android:pathData="M 193 238 V 212 H 175 V 272 H 193 V 261 L 207.4 247.9 L 229.4 272 H 252.4 L 219.9 236.4 L 246.7 212 H 221.5 Z M 167.5 220 C 167.5 230 162.5 237 154 240.5 L 152.5 237.5 C 157.5 234 159.5 230.5 159.5 228.5 A 8.5 8.5 0 1 1 167.5 220 Z" />
+    </group>
+</vector>

@@ -1,0 +1,57 @@
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library", "kt_jvm_test")
+load("@rules_kotlin//kotlin:lint.bzl", "ktlint_fix", "ktlint_test")
+
+# Linked devices and file sharing in groups, without Tox: the client wires the
+# packets and storage.
+kt_jvm_library(
+    name = "toxsync",
+    srcs = glob(["src/main/kotlin/**/*.kt"]),
+    tags = ["java"],
+    visibility = ["//visibility:public"],
+)
+
+kt_jvm_test(
+    name = "ConformanceTest",
+    size = "small",
+    srcs = [
+        "src/test/kotlin/chat/tox/sync/ConformanceTest.kt",
+        "src/testFixtures/kotlin/chat/tox/sync/Json.kt",
+    ],
+    resource_strip_prefix = "jvm-toxcore-c/sync/src/testFixtures/resources",
+    resources = glob(["src/testFixtures/resources/conformance/*.json"]),
+    tags = ["java"],
+    test_class = "chat.tox.sync.ConformanceTest",
+    deps = [
+        ":toxsync",
+        "@maven//:org_jetbrains_kotlin_kotlin_test_junit",
+    ],
+)
+
+kt_jvm_test(
+    name = "ShareTest",
+    size = "small",
+    srcs = ["src/test/kotlin/chat/tox/share/ShareTest.kt"],
+    resource_strip_prefix = "jvm-toxcore-c/sync/src/test/resources",
+    resources = glob(["src/test/resources/share/*"]),
+    tags = ["java"],
+    test_class = "chat.tox.share.ShareTest",
+    deps = [
+        ":toxsync",
+        "@maven//:org_jetbrains_kotlin_kotlin_test_junit",
+    ],
+)
+
+ktlint_fix(
+    name = "ktlint_fix",
+    srcs = glob(["src/**/*.kt"]),
+    config = "//jvm-toxcore-c:ktlint_config",
+    tags = ["java"],
+)
+
+ktlint_test(
+    name = "ktlint_test",
+    size = "medium",
+    srcs = glob(["src/**/*.kt"]),
+    config = "//jvm-toxcore-c:ktlint_config",
+    tags = ["java"],
+)

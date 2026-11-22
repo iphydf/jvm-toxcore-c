@@ -1,0 +1,301 @@
+package chat.tox.ktox
+
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
+import java.io.File
+import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class StoreTest {
+    private val dir: File = createTempDirectory("ktox-store").toFile()
+    private val store = Store(File(dir, "chats.db").path)
+    private val alice = FriendKey("A".repeat(64))
+
+    @AfterTest
+    fun cleanUp() {
+        store.close()
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun messages_pageFromTheNewest() {
+        val all = (1..5).map { store.addMessage(alice, outgoing = false, action = false, "m$it", it.toLong(), delivered = true) }
+        assertEquals(listOf("m4", "m5"), store.messages(alice, null, 2).map { it.text })
+        assertEquals(listOf("m2", "m3"), store.messages(alice, all[3].id, 2).map { it.text })
+        assertEquals("m5", store.lastMessage(alice)?.text)
+    }
+
+    @Test
+    fun version1_keepsItsChats() = version1()
+
+    /** Test builds made version 1 stores with the call columns too. */
+    @Test
+    fun version1WithCallColumns_keepsItsChats() = version1(", call_video INTEGER, call_outcome INTEGER, call_seconds INTEGER")
+
+    private fun version1(callColumns: String = "") {
+        val old = File(dir, "old.db")
+        BundledSQLiteDriver().open(old.path).use { db ->
+            db.execSQL(
+                "CREATE TABLE messages (id INTEGER PRIMARY KEY, friend TEXT NOT NULL, outgoing INTEGER NOT NULL, " +
+                    "action INTEGER NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, delivered INTEGER NOT NULL, " +
+                    "file_name TEXT, file_size INTEGER, file_state INTEGER, file_done INTEGER, file_id TEXT, file_path TEXT$callColumns)",
+            )
+            db.execSQL(VERSION_1_FRIENDS)
+            db.execSQL(VERSION_1_GROUPS)
+            db.execSQL(VERSION_1_GROUP_MESSAGES)
+            db.execSQL(VERSION_1_GROUP_INVITES)
+            db.execSQL("INSERT INTO messages (friend, outgoing, action, text, time, delivered) VALUES ('${alice.hex}', 0, 0, 'hi', 1, 1)")
+            db.execSQL("PRAGMA user_version = 1")
+        }
+        Store(old.path).use { store ->
+            store.addCall(alice, outgoing = true, CallNote(video = false, CallOutcome.ANSWERED, 42), 2)
+            assertEquals(listOf("hi", "Call, 0:42"), store.messages(alice, null, 10).map { it.callText() })
+        }
+        // And it opens as it is after that.
+        Store(old.path).use { store -> assertEquals(2, store.messages(alice, null, 10).size) }
+    }
+
+    /** Groups only notified of mentions before mutes: they stay that way, muted with mentions. */
+    @Test
+    fun version2_groupsKeepNotifyingOfMentionsOnly() {
+        val old = File(dir, "old.db")
+        val group = GroupId("B".repeat(64))
+        BundledSQLiteDriver().open(old.path).use { db ->
+            db.execSQL(VERSION_1_FRIENDS)
+            db.execSQL(
+                "CREATE TABLE messages (id INTEGER PRIMARY KEY, friend TEXT NOT NULL, outgoing INTEGER NOT NULL, " +
+                    "action INTEGER NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, delivered INTEGER NOT NULL, " +
+                    "file_name TEXT, file_size INTEGER, file_state INTEGER, file_done INTEGER, file_id TEXT, file_path TEXT, " +
+                    "call_video INTEGER, call_outcome INTEGER, call_seconds INTEGER)",
+            )
+            db.execSQL(VERSION_1_GROUPS)
+            db.execSQL(VERSION_1_GROUP_MESSAGES)
+            db.execSQL(VERSION_1_GROUP_INVITES)
+            db.execSQL("INSERT INTO friends (key, name, unread) VALUES ('${alice.hex}', 'Alice', 1)")
+            db.execSQL("INSERT INTO groups (chat_id, unread) VALUES ('${group.hex}', 2)")
+            db.execSQL("PRAGMA user_version = 2")
+        }
+        Store(old.path).use { store ->
+            assertEquals(StoredFriend("Alice", "", 1), store.friends()[alice])
+            assertEquals(StoredGroup(2, Mute(null, mentions = true)), store.groups()[group])
+        }
+    }
+
+    @Test
+    fun version3_keepsMutesWithNoDrafts() {
+        val old = File(dir, "old.db")
+        val group = GroupId("B".repeat(64))
+        BundledSQLiteDriver().open(old.path).use { db ->
+            db.execSQL(VERSION_2_MESSAGES)
+            db.execSQL(VERSION_1_FRIENDS)
+            db.execSQL(VERSION_1_GROUPS)
+            db.execSQL(VERSION_1_GROUP_MESSAGES)
+            db.execSQL(VERSION_1_GROUP_INVITES)
+            for (column in listOf("muted INTEGER NOT NULL DEFAULT 0", "muted_until INTEGER")) {
+                db.execSQL("ALTER TABLE friends ADD COLUMN $column")
+                db.execSQL("ALTER TABLE groups ADD COLUMN $column")
+            }
+            db.execSQL("ALTER TABLE groups ADD COLUMN mute_mentions INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("INSERT INTO friends (key, name, muted, muted_until) VALUES ('${alice.hex}', 'Alice', 1, 1234)")
+            db.execSQL("INSERT INTO groups (chat_id, muted, mute_mentions) VALUES ('${group.hex}', 1, 1)")
+            db.execSQL("PRAGMA user_version = 3")
+        }
+        Store(old.path).use { store ->
+            assertEquals(StoredFriend("Alice", "", 0, mute = Mute(1234, mentions = false)), store.friends()[alice])
+            assertEquals(StoredGroup(0, Mute(null, mentions = true)), store.groups()[group])
+        }
+    }
+
+    @Test
+    fun version4_keepsItsChatsAsGroups() {
+        val old = File(dir, "old.db")
+        val group = GroupId("B".repeat(64))
+        val draftColumns = listOf("draft TEXT NOT NULL DEFAULT ''", "draft_reply_name TEXT", "draft_reply TEXT")
+        BundledSQLiteDriver().open(old.path).use { db ->
+            db.execSQL(VERSION_2_MESSAGES)
+            db.execSQL(VERSION_1_FRIENDS)
+            db.execSQL(VERSION_1_GROUPS)
+            db.execSQL(VERSION_1_GROUP_MESSAGES)
+            db.execSQL(VERSION_1_GROUP_INVITES)
+            for (table in listOf("friends", "groups")) {
+                db.execSQL("ALTER TABLE $table ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE $table ADD COLUMN muted_until INTEGER")
+                for (column in draftColumns) db.execSQL("ALTER TABLE $table ADD COLUMN $column")
+            }
+            db.execSQL("ALTER TABLE groups ADD COLUMN mute_mentions INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("INSERT INTO friends (key, name, draft) VALUES ('${alice.hex}', 'Alice', 'so')")
+            db.execSQL("INSERT INTO groups (chat_id) VALUES ('${group.hex}')")
+            db.execSQL(
+                "INSERT INTO group_messages (chat_id, peer_key, peer_name, outgoing, action, private, text, time, sent) " +
+                    "VALUES ('${group.hex}', 'C', 'Carol', 0, 0, 1, 'psst', 1, 1)",
+            )
+            db.execSQL("INSERT INTO group_invites (friend, name, data, time) VALUES ('${alice.hex}', 'Team', '00', 1)")
+            db.execSQL("PRAGMA user_version = 4")
+        }
+        Store(old.path).use { store ->
+            assertEquals(StoredFriend("Alice", "", 0, draft = Draft("so")), store.friends()[alice])
+            assertEquals(StoredGroup(0, null), store.groups()[group])
+            assertEquals(listOf("psst"), store.groupMessages(group, null, 10).map { it.text })
+            assertEquals(listOf(GroupKind.GROUP), store.invites().map { it.kind })
+        }
+    }
+
+    @Test
+    fun groupsAndConferences_roundTrip() {
+        val group = GroupId("B".repeat(64))
+        val conference = GroupId("C".repeat(64))
+        val carol = Recipient("D".repeat(64), "Carol")
+        store.addFriend(alice)
+        store.setNickname(alice, "Al")
+        store.addGroup(group, GroupKind.GROUP)
+        store.addGroup(conference, GroupKind.CONFERENCE)
+        store.setRelayBot(conference, "E")
+        store.setIgnored(group, carol.key, ignored = true)
+        store.setGroupDraft(group, Draft("between us", to = carol))
+        store.addGroupMessage(GroupMessage(MessageId(0), group, "F", "Me", true, false, true, "psst", 1, true, carol))
+        store.addInvite(GroupInvite(alice, "", "00", 1, GroupKind.AUDIO_CONFERENCE))
+        assertEquals("Al", store.friends()[alice]?.nickname)
+        assertEquals(StoredGroup(0, null, Draft("between us", to = carol), ignored = setOf(carol.key)), store.groups()[group])
+        assertEquals(StoredGroup(0, null, kind = GroupKind.CONFERENCE, relayBot = "E"), store.groups()[conference])
+        assertEquals(carol, store.lastGroupMessage(group)?.to)
+        assertEquals(listOf(GroupKind.AUDIO_CONFERENCE), store.invites().map { it.kind })
+        store.setIgnored(group, carol.key, ignored = false)
+        store.deleteGroup(conference)
+        assertEquals(setOf(group), store.groups().keys)
+        assertEquals(emptySet(), store.groups()[group]?.ignored)
+    }
+
+    @Test
+    fun version5_friendsStartWithTheirSwitchesOff() {
+        val old = File(dir, "old.db")
+        BundledSQLiteDriver().open(old.path).use { db ->
+            db.execSQL(VERSION_2_MESSAGES)
+            db.execSQL(VERSION_1_GROUP_MESSAGES)
+            db.execSQL(VERSION_1_FRIENDS)
+            for (column in listOf(
+                "muted INTEGER NOT NULL DEFAULT 0",
+                "muted_until INTEGER",
+                "draft TEXT NOT NULL DEFAULT ''",
+                "draft_reply_name TEXT",
+                "draft_reply TEXT",
+                "nickname TEXT NOT NULL DEFAULT ''",
+            )) {
+                db.execSQL("ALTER TABLE friends ADD COLUMN $column")
+            }
+            db.execSQL("INSERT INTO friends (key, name, nickname) VALUES ('${alice.hex}', 'Alice', 'Al')")
+            db.execSQL("PRAGMA user_version = 5")
+        }
+        Store(old.path).use { store -> assertEquals(StoredFriend("Alice", "", 0, nickname = "Al"), store.friends()[alice]) }
+    }
+
+    @Test
+    fun friendSwitchesAndAutoAccept_roundTrip() {
+        store.addFriend(alice)
+        store.setHideAfterZero(alice, true)
+        store.setPicturesAsQoi(alice, true)
+        assertEquals(StoredFriend("", "", 0, hideAfterZero = true, picturesAsQoi = true), store.friends()[alice])
+        assertEquals(DEFAULT_AUTO_ACCEPT, store.autoAccept())
+        store.setAutoAccept(0)
+        assertEquals(0, store.autoAccept())
+    }
+
+    @Test
+    fun drafts_roundTrip() {
+        val group = GroupId("B".repeat(64))
+        store.addFriend(alice)
+        store.addGroup(group, GroupKind.GROUP)
+        val draft = Draft("I'd say", Reply("Alice", "What do you think?\nOf this"))
+        store.setFriendDraft(alice, draft)
+        store.setGroupDraft(group, Draft("half a thought"))
+        assertEquals(draft, store.friends()[alice]?.draft)
+        assertEquals(Draft("half a thought"), store.groups()[group]?.draft)
+        store.setFriendDraft(alice, Draft())
+        assertEquals(Draft(), store.friends()[alice]?.draft)
+    }
+
+    @Test
+    fun mutes_roundTrip() {
+        val group = GroupId("B".repeat(64))
+        store.addFriend(alice)
+        store.addGroup(group, GroupKind.GROUP)
+        assertEquals(StoredGroup(0, null), store.groups()[group])
+        store.setFriendMute(alice, Mute(1234, mentions = false))
+        store.setGroupMute(group, Mute(null, mentions = true))
+        assertEquals(Mute(1234, mentions = false), store.friends()[alice]?.mute)
+        assertEquals(Mute(null, mentions = true), store.groups()[group]?.mute)
+        store.setFriendMute(alice, null)
+        assertEquals(null, store.friends()[alice]?.mute)
+    }
+
+    @Test
+    fun calls_latestFirstWithoutOtherMessages() {
+        val bob = FriendKey("C".repeat(64))
+        store.addCall(alice, outgoing = true, CallNote(video = false, CallOutcome.ANSWERED, 42), 1)
+        store.addMessage(alice, outgoing = false, action = false, "hi", 2, delivered = true)
+        store.addCall(bob, outgoing = false, CallNote(video = true, CallOutcome.MISSED, 0), 3)
+        assertEquals(listOf(bob, alice), store.calls(10).map { it.friend })
+        assertEquals(listOf(bob), store.calls(1).map { it.friend })
+    }
+
+    /** Text after a zero byte stays: chats can hide it, but it's the friend's message. */
+    @Test
+    fun messages_keepZeroBytes() {
+        store.addMessage(alice, outgoing = false, action = false, "hi\u0000secret", 1, delivered = true)
+        assertEquals("hi\u0000secret", store.lastMessage(alice)?.text)
+    }
+
+    @Test
+    fun undelivered_untilMarked() {
+        val sent = store.addMessage(alice, outgoing = true, action = false, "hi", 1, delivered = false)
+        assertEquals(listOf(sent), store.undelivered(alice))
+        store.markDelivered(sent.id)
+        assertEquals(emptyList(), store.undelivered(alice))
+    }
+
+    @Test
+    fun friend_keepsNameAndUnread_andDeleteTakesTheChat() {
+        store.addFriend(alice)
+        store.setFriendName(alice, "Alice")
+        store.setUnread(alice, 3)
+        store.addMessage(alice, outgoing = false, action = false, "hi", 1, delivered = true)
+        assertEquals(StoredFriend("Alice", "", 3), store.friends()[alice])
+        store.deleteFriend(alice)
+        assertEquals(emptyMap(), store.friends())
+        assertEquals(null, store.lastMessage(alice))
+    }
+
+    @Test
+    fun settings_roundTrip() {
+        assertEquals(Settings(), store.settings())
+        val changed = Settings(udp = false, ipv6 = false, localDiscovery = true)
+        store.saveSettings(changed)
+        assertEquals(changed, store.settings())
+    }
+
+    private companion object {
+        // The friends and groups tables of versions 1 and 2.
+        const val VERSION_1_FRIENDS =
+            "CREATE TABLE friends (key TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', status_message TEXT NOT NULL DEFAULT '', " +
+                "unread INTEGER NOT NULL DEFAULT 0, avatar_hash TEXT NOT NULL DEFAULT '')"
+
+        /** Messages since version 2, which has calls. */
+        const val VERSION_2_MESSAGES =
+            "CREATE TABLE messages (id INTEGER PRIMARY KEY, friend TEXT NOT NULL, outgoing INTEGER NOT NULL, " +
+                "action INTEGER NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, delivered INTEGER NOT NULL, " +
+                "file_name TEXT, file_size INTEGER, file_state INTEGER, file_done INTEGER, file_id TEXT, file_path TEXT, " +
+                "call_video INTEGER, call_outcome INTEGER, call_seconds INTEGER)"
+
+        const val VERSION_1_GROUPS = "CREATE TABLE groups (chat_id TEXT PRIMARY KEY, unread INTEGER NOT NULL DEFAULT 0)"
+
+        // The group messages and invites of versions 1 to 4.
+        const val VERSION_1_GROUP_MESSAGES =
+            "CREATE TABLE group_messages (id INTEGER PRIMARY KEY, chat_id TEXT NOT NULL, peer_key TEXT NOT NULL, " +
+                "peer_name TEXT NOT NULL, outgoing INTEGER NOT NULL, action INTEGER NOT NULL, private INTEGER NOT NULL, " +
+                "text TEXT NOT NULL, time INTEGER NOT NULL, sent INTEGER NOT NULL)"
+        const val VERSION_1_GROUP_INVITES =
+            "CREATE TABLE group_invites (friend TEXT NOT NULL, name TEXT NOT NULL, data TEXT NOT NULL, time INTEGER NOT NULL, " +
+                "PRIMARY KEY (friend, data))"
+    }
+}

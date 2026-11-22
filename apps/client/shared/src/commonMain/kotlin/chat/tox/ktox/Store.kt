@@ -1,0 +1,1092 @@
+package chat.tox.ktox
+
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteStatement
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
+import chat.tox.sync.BlobId
+import chat.tox.sync.Bytes
+import chat.tox.sync.Event
+import chat.tox.sync.EventId
+import chat.tox.sync.GraphId
+import chat.tox.sync.Index
+import java.io.File
+
+/** What the store keeps about a friend. toxcore's save has no names, so they live here. */
+internal data class StoredFriend(
+    val name: String,
+    val statusMessage: String,
+    val unread: Int,
+    /** The hash of the friend's avatar we have, or empty. */
+    val avatarHash: String = "",
+    val mute: Mute? = null,
+    val draft: Draft = Draft(),
+    val nickname: String = "",
+    val hideAfterZero: Boolean = false,
+    val picturesAsQoi: Boolean = false,
+)
+
+/** Stored data about a group. */
+internal data class StoredGroup(
+    val unread: Int,
+    val mute: Mute?,
+    val draft: Draft = Draft(),
+    val kind: GroupKind = GroupKind.GROUP,
+    val relayBot: String? = null,
+    val ignored: Set<String> = emptySet(),
+)
+
+/** An event of a linked account as stored: [row] is the [MessageId] of what it shows. */
+internal class StoredEvent(
+    val row: Long,
+    val id: EventId,
+    val event: Event,
+    /** The display time of the event, never before the display time of the parents. */
+    val effective: Long,
+)
+
+/** Chats, friends' details and settings, in SQLite. Only the Tox thread uses it. */
+internal class Store(
+    path: String,
+    open: (String) -> SQLiteConnection = { BundledSQLiteDriver().open(it) },
+) : AutoCloseable {
+    private val db: SQLiteConnection = open(path)
+
+    init {
+        db.execSQL("PRAGMA journal_mode = WAL")
+        val version = query("PRAGMA user_version") { it.getLong(0).toInt() }.single()
+        if (version == 0) {
+            db.execSQL("BEGIN")
+            SCHEMA.forEach(db::execSQL)
+            db.execSQL("PRAGMA user_version = $SCHEMA_VERSION")
+            db.execSQL("COMMIT")
+        } else if (version < SCHEMA_VERSION) {
+            db.execSQL("BEGIN")
+            MIGRATIONS.drop(version - 1).forEach { it(this) }
+            db.execSQL("PRAGMA user_version = $SCHEMA_VERSION")
+            db.execSQL("COMMIT")
+        } else {
+            check(version == SCHEMA_VERSION) { "chats.db has schema $version, this kTox knows up to $SCHEMA_VERSION" }
+        }
+    }
+
+    override fun close() = db.close()
+
+    /** "?, ?, ?" for [n] arguments. */
+    private fun marks(n: Int) = List(n) { "?" }.joinToString()
+
+    /** Adds a column ("name TYPE") to [table] unless it's there. */
+    private fun addColumn(
+        table: String,
+        column: String,
+    ) {
+        val name = column.substringBefore(' ')
+        if (name !in query("SELECT name FROM pragma_table_info('$table')") { it.getText(0) }) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN $column")
+        }
+    }
+
+    fun friends(): Map<FriendKey, StoredFriend> =
+        query(
+            "SELECT key, name, status_message, unread, avatar_hash, muted, muted_until, $DRAFT, nickname, hide_after_zero, " +
+                "pictures_as_qoi FROM friends",
+        ) {
+            FriendKey(it.getText(0)) to
+                StoredFriend(
+                    it.getText(1),
+                    it.getText(2),
+                    it.getLong(3).toInt(),
+                    it.getText(4),
+                    mute(it, 5),
+                    draft(it, 7),
+                    it.getText(10),
+                    it.getBoolean(11),
+                    it.getBoolean(12),
+                )
+        }.toMap()
+
+    fun setHideAfterZero(
+        key: FriendKey,
+        hide: Boolean,
+    ) = update("UPDATE friends SET hide_after_zero = ? WHERE key = ?", hide, key.hex)
+
+    fun setPicturesAsQoi(
+        key: FriendKey,
+        qoi: Boolean,
+    ) = update("UPDATE friends SET pictures_as_qoi = ? WHERE key = ?", qoi, key.hex)
+
+    fun setNickname(
+        key: FriendKey,
+        nickname: String,
+    ) = update("UPDATE friends SET nickname = ? WHERE key = ?", nickname, key.hex)
+
+    fun setFriendDraft(
+        key: FriendKey,
+        draft: Draft,
+    ) = update("UPDATE friends SET $SET_DRAFT WHERE key = ?", draft.text, draft.reply?.name, draft.reply?.text, key.hex)
+
+    /**
+     * A draft from the columns draft, draft_reply_name and draft_reply, from [column] on, and for groups
+     * draft_to_key and draft_to_name after them.
+     */
+    private fun draft(
+        row: SQLiteStatement,
+        column: Int,
+        group: Boolean = false,
+    ) = Draft(
+        row.getText(column),
+        if (row.isNull(column + 2)) null else Reply(row.getText(column + 1), row.getText(column + 2)),
+        if (!group || row.isNull(column + 3)) null else Recipient(row.getText(column + 3), row.getText(column + 4)),
+    )
+
+    fun setFriendMute(
+        key: FriendKey,
+        mute: Mute?,
+    ) = update("UPDATE friends SET muted = ?, muted_until = ? WHERE key = ?", mute != null, mute?.until, key.hex)
+
+    /** A mute from the columns muted, muted_until and (for groups) mute_mentions, from [column] on. */
+    private fun mute(
+        row: SQLiteStatement,
+        column: Int,
+        mentions: Boolean = false,
+    ): Mute? =
+        if (!row.getBoolean(column)) {
+            null
+        } else {
+            Mute(if (row.isNull(column + 1)) null else row.getLong(column + 1), mentions)
+        }
+
+    fun addFriend(key: FriendKey) = update("INSERT OR IGNORE INTO friends (key) VALUES (?)", key.hex)
+
+    fun setFriendName(
+        key: FriendKey,
+        name: String,
+    ) = update("UPDATE friends SET name = ? WHERE key = ?", name, key.hex)
+
+    fun setFriendStatusMessage(
+        key: FriendKey,
+        statusMessage: String,
+    ) = update("UPDATE friends SET status_message = ? WHERE key = ?", statusMessage, key.hex)
+
+    fun setUnread(
+        key: FriendKey,
+        unread: Int,
+    ) = update("UPDATE friends SET unread = ? WHERE key = ?", unread.toLong(), key.hex)
+
+    fun setAvatarHash(
+        key: FriendKey,
+        hash: String,
+    ) = update("UPDATE friends SET avatar_hash = ? WHERE key = ?", hash, key.hex)
+
+    /** The files in [friend]'s chat. */
+    fun files(friend: FriendKey): List<File> =
+        query("SELECT file_path FROM messages WHERE friend = ? AND file_path IS NOT NULL", friend.hex) { File(it.getText(0)) }
+
+    fun deleteFriend(key: FriendKey) {
+        update("DELETE FROM friends WHERE key = ?", key.hex)
+        update("DELETE FROM messages WHERE friend = ?", key.hex)
+    }
+
+    fun addMessage(
+        friend: FriendKey,
+        outgoing: Boolean,
+        action: Boolean,
+        text: String,
+        time: Long,
+        delivered: Boolean,
+    ): Message {
+        val id =
+            insert(
+                "INSERT INTO messages (friend, outgoing, action, text, time, delivered) VALUES (?, ?, ?, ?, ?, ?)",
+                friend.hex,
+                outgoing,
+                action,
+                text,
+                time,
+                delivered,
+            )
+        return Message(MessageId(id), friend, outgoing, action, text, time, delivered)
+    }
+
+    /** A call that ended, in the chat: [outgoing] if we called. */
+    fun addCall(
+        friend: FriendKey,
+        outgoing: Boolean,
+        note: CallNote,
+        time: Long,
+    ): Message {
+        val id =
+            insert(
+                """
+                INSERT INTO messages (friend, outgoing, action, text, time, delivered, call_video, call_outcome, call_seconds)
+                VALUES (?, ?, 0, '', ?, 1, ?, ?, ?)
+                """,
+                friend.hex,
+                outgoing,
+                time,
+                note.video,
+                note.outcome.value.toLong(),
+                note.seconds,
+            )
+        return messageById(MessageId(id))
+    }
+
+    fun addFile(
+        friend: FriendKey,
+        outgoing: Boolean,
+        name: String,
+        size: Long,
+        fileId: String,
+        file: File,
+        time: Long,
+    ): Message {
+        val id =
+            insert(
+                """
+                INSERT INTO messages (friend, outgoing, action, text, time, delivered, file_name, file_size, file_state, file_done,
+                    file_id, file_path)
+                VALUES (?, ?, 0, '', ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                friend.hex,
+                outgoing,
+                time,
+                !outgoing,
+                name,
+                size,
+                FileState.OFFERED.value.toLong(),
+                fileId,
+                file.path,
+            )
+        return messageById(MessageId(id))
+    }
+
+    fun messageById(id: MessageId): Message = query("$SELECT_MESSAGE WHERE id = ?", id.value, row = ::message).single()
+
+    fun setFileState(
+        id: MessageId,
+        state: FileState,
+        done: Long,
+    ) = update("UPDATE messages SET file_state = ?, file_done = ? WHERE id = ?", state.value.toLong(), done, id.value)
+
+    /** The file id of a file message, which a transfer keeps across reconnections. */
+    fun fileId(id: MessageId): String = query("SELECT file_id FROM messages WHERE id = ?", id.value) { it.getText(0) }.single()
+
+    /** Files the friend and we haven't finished with: offered or moving. */
+    fun unfinishedFiles(
+        friend: FriendKey,
+        outgoing: Boolean,
+    ): List<Message> =
+        query(
+            "$SELECT_MESSAGE WHERE friend = ? AND outgoing = ? AND file_state IN (?, ?, ?) ORDER BY id",
+            friend.hex,
+            outgoing,
+            FileState.OFFERED.value.toLong(),
+            FileState.ACTIVE.value.toLong(),
+            FileState.PAUSED.value.toLong(),
+            row = ::message,
+        )
+
+    /** The unfinished file [friend] sends with [fileId], if one is already here. */
+    fun incomingFile(
+        friend: FriendKey,
+        fileId: String,
+    ): Message? = unfinishedFiles(friend, outgoing = false).firstOrNull { fileId(it.id) == fileId }
+
+    fun markDelivered(id: MessageId) = update("UPDATE messages SET delivered = 1 WHERE id = ?", id.value)
+
+    /** Sent messages the friend hasn't got yet, oldest first. */
+    fun undelivered(friend: FriendKey): List<Message> =
+        query("$SELECT_MESSAGE WHERE friend = ? AND outgoing = 1 AND delivered = 0 ORDER BY id", friend.hex, row = ::message)
+
+    /** Up to [limit] messages before [before] (or the newest), oldest first. */
+    fun messages(
+        friend: FriendKey,
+        before: MessageId?,
+        limit: Int,
+    ): List<Message> =
+        query(
+            "$SELECT_MESSAGE WHERE friend = ? AND id < ? ORDER BY id DESC LIMIT ?",
+            friend.hex,
+            before?.value ?: Long.MAX_VALUE,
+            limit.toLong(),
+            row = ::message,
+        ).asReversed()
+
+    fun lastMessage(friend: FriendKey): Message? = messages(friend, null, 1).firstOrNull()
+
+    /** Up to [limit] calls with any friend, the latest first. */
+    fun calls(limit: Int): List<Message> =
+        query("$SELECT_MESSAGE WHERE call_outcome IS NOT NULL ORDER BY id DESC LIMIT ?", limit.toLong(), row = ::message)
+
+    /** The groups we're in, how many of their messages are unread, their mutes and drafts. */
+    fun groups(): Map<GroupId, StoredGroup> {
+        val ignored =
+            query("SELECT chat_id, peer_key FROM ignored_peers") { GroupId(it.getText(0)) to it.getText(1) }
+                .groupBy({ it.first }, { it.second })
+        return query(
+            "SELECT chat_id, unread, muted, muted_until, mute_mentions, $DRAFT, draft_to_key, draft_to_name, kind, relay_bot FROM groups",
+        ) {
+            val id = GroupId(it.getText(0))
+            id to
+                StoredGroup(
+                    it.getLong(1).toInt(),
+                    mute(it, 2, it.getBoolean(4)),
+                    draft(it, 5, group = true),
+                    GroupKind.of(it.getLong(10).toInt()),
+                    if (it.isNull(11)) null else it.getText(11),
+                    ignored[id].orEmpty().toSet(),
+                )
+        }.toMap()
+    }
+
+    fun setGroupDraft(
+        id: GroupId,
+        draft: Draft,
+    ) = update(
+        "UPDATE groups SET $SET_DRAFT, draft_to_key = ?, draft_to_name = ? WHERE chat_id = ?",
+        draft.text,
+        draft.reply?.name,
+        draft.reply?.text,
+        draft.to?.key,
+        draft.to?.name,
+        id.hex,
+    )
+
+    /** Set or clear (null) the relay bot member of a group. */
+    fun setRelayBot(
+        id: GroupId,
+        bot: String?,
+    ) = update("UPDATE groups SET relay_bot = ? WHERE chat_id = ?", bot, id.hex)
+
+    fun setIgnored(
+        id: GroupId,
+        peer: String,
+        ignored: Boolean,
+    ) = if (ignored) {
+        update("INSERT OR IGNORE INTO ignored_peers (chat_id, peer_key) VALUES (?, ?)", id.hex, peer)
+    } else {
+        update("DELETE FROM ignored_peers WHERE chat_id = ? AND peer_key = ?", id.hex, peer)
+    }
+
+    fun setGroupMute(
+        id: GroupId,
+        mute: Mute?,
+    ) = update(
+        "UPDATE groups SET muted = ?, muted_until = ?, mute_mentions = ? WHERE chat_id = ?",
+        mute != null,
+        mute?.until,
+        mute?.mentions == true,
+        id.hex,
+    )
+
+    fun addGroup(
+        id: GroupId,
+        kind: GroupKind,
+    ) = update("INSERT OR IGNORE INTO groups (chat_id, kind) VALUES (?, ?)", id.hex, kind.value.toLong())
+
+    fun setGroupUnread(
+        id: GroupId,
+        unread: Int,
+    ) = update("UPDATE groups SET unread = ? WHERE chat_id = ?", unread.toLong(), id.hex)
+
+    fun deleteGroup(id: GroupId) {
+        update("DELETE FROM groups WHERE chat_id = ?", id.hex)
+        update("DELETE FROM group_messages WHERE chat_id = ?", id.hex)
+        update("DELETE FROM ignored_peers WHERE chat_id = ?", id.hex)
+    }
+
+    fun addGroupMessage(message: GroupMessage): GroupMessage {
+        val id =
+            insert(
+                """
+                INSERT INTO group_messages (chat_id, peer_key, peer_name, outgoing, action, private, text, time, sent, to_key, to_name,
+                    file_name, file_size, file_state, file_done, file_path)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                message.group.hex,
+                message.peerKey,
+                message.peerName,
+                message.outgoing,
+                message.action,
+                message.private,
+                message.text,
+                message.time,
+                message.sent,
+                message.to?.key,
+                message.to?.name,
+                message.file?.name,
+                message.file?.size,
+                message.file?.state?.value,
+                message.file?.done,
+                message.file?.file?.path,
+            )
+        return message.copy(id = MessageId(id))
+    }
+
+    /** Up to [limit] of a group's messages before [before] (or the newest), oldest first. */
+    fun groupMessages(
+        group: GroupId,
+        before: MessageId?,
+        limit: Int,
+    ): List<GroupMessage> =
+        query(
+            "$SELECT_GROUP_MESSAGE WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
+            group.hex,
+            before?.value ?: Long.MAX_VALUE,
+            limit.toLong(),
+            row = ::groupMessage,
+        ).asReversed()
+
+    /** Group messages with no event yet, oldest first. */
+    fun groupMessagesWithoutEvent(): List<GroupMessage> =
+        query("$SELECT_GROUP_MESSAGE WHERE event IS NULL ORDER BY id", row = ::groupMessage)
+
+    private fun groupMessage(row: SQLiteStatement) =
+        GroupMessage(
+            id = MessageId(row.getLong(0)),
+            group = GroupId(row.getText(1)),
+            peerKey = row.getText(2),
+            peerName = row.getText(3),
+            outgoing = row.getBoolean(4),
+            action = row.getBoolean(5),
+            private = row.getBoolean(6),
+            text = row.getText(7),
+            time = row.getLong(8),
+            sent = row.getBoolean(9),
+            to = if (row.isNull(10)) null else Recipient(row.getText(10), row.getText(11)),
+            file =
+                if (row.isNull(12)) {
+                    null
+                } else {
+                    FileTransfer(
+                        row.getText(12),
+                        row.getLong(13),
+                        FileState.of(row.getLong(14).toInt()),
+                        row.getLong(15),
+                        File(row.getText(16)),
+                    )
+                },
+        )
+
+    /** Updates a group file: name and size once known, progress, and the info with the chunk hashes. */
+    fun setGroupFile(
+        id: MessageId,
+        file: FileTransfer,
+        info: Bytes?,
+    ) = update(
+        "UPDATE group_messages SET file_name = ?, file_size = ?, file_state = ?, file_done = ?, file_path = ?, file_info = ? WHERE id = ?",
+        file.name,
+        file.size,
+        file.state.value,
+        file.done,
+        file.file.path,
+        info,
+        id.value,
+    )
+
+    /** The group file shared as [hash], with its info if we have it. */
+    fun groupFile(
+        group: GroupId,
+        hash: Bytes,
+    ): Pair<GroupMessage, Bytes?>? =
+        query(
+            "$SELECT_GROUP_FILE WHERE chat_id = ? AND file_hash = ? ORDER BY id DESC LIMIT 1",
+            group.hex,
+            hash,
+        ) { groupMessage(it) to (if (it.isNull(17)) null else Bytes.of(it.getBlob(17))) }.singleOrNull()
+
+    fun groupFileHash(id: MessageId): Bytes? =
+        query(
+            "SELECT file_hash FROM group_messages WHERE id = ?",
+            id.value,
+        ) { if (it.isNull(0)) null else Bytes.of(it.getBlob(0)) }.singleOrNull()
+
+    fun setGroupFileHash(
+        id: MessageId,
+        hash: Bytes,
+    ) = update("UPDATE group_messages SET file_hash = ? WHERE id = ?", hash, id.value)
+
+    /** The group's files that we have the info of: to seed the whole ones and go on with the rest. */
+    fun groupFiles(group: GroupId): List<Pair<GroupMessage, Bytes>> =
+        query("$SELECT_GROUP_FILE WHERE chat_id = ? AND file_info IS NOT NULL", group.hex) {
+            groupMessage(it) to Bytes.of(it.getBlob(17))
+        }
+
+    fun lastGroupMessage(group: GroupId): GroupMessage? = groupMessages(group, null, 1).firstOrNull()
+
+    fun invites(): List<GroupInvite> =
+        query("SELECT friend, name, data, time, kind FROM group_invites ORDER BY time") {
+            GroupInvite(FriendKey(it.getText(0)), it.getText(1), it.getText(2), it.getLong(3), GroupKind.of(it.getLong(4).toInt()))
+        }
+
+    fun addInvite(invite: GroupInvite) =
+        update(
+            "INSERT OR REPLACE INTO group_invites (friend, name, data, time, kind) VALUES (?, ?, ?, ?, ?)",
+            invite.friend.hex,
+            invite.name,
+            invite.data,
+            invite.time,
+            invite.kind.value.toLong(),
+        )
+
+    fun deleteInvite(invite: GroupInvite) =
+        update("DELETE FROM group_invites WHERE friend = ? AND data = ?", invite.friend.hex, invite.data)
+
+    fun requests(): List<FriendRequest> =
+        query("SELECT key, message, time FROM requests ORDER BY time") {
+            FriendRequest(FriendKey(it.getText(0)), it.getText(1), it.getLong(2))
+        }
+
+    fun addRequest(request: FriendRequest) =
+        update(
+            "INSERT OR REPLACE INTO requests (key, message, time) VALUES (?, ?, ?)",
+            request.key.hex,
+            request.message,
+            request.time,
+        )
+
+    fun deleteRequest(key: FriendKey) = update("DELETE FROM requests WHERE key = ?", key.hex)
+
+    fun settings(): Settings {
+        val values = query("SELECT name, value FROM settings") { it.getText(0) to it.getText(1) }.toMap()
+        val defaults = Settings()
+        val proxy =
+            ProxyKind.entries.firstOrNull { it.stored == values["proxy"] }?.let { kind ->
+                Proxy(kind, values["proxy_host"].orEmpty(), values["proxy_port"]?.toIntOrNull() ?: 0)
+            }
+        return Settings(
+            udp = values["udp"]?.toBooleanStrict() ?: defaults.udp,
+            ipv6 = values["ipv6"]?.toBooleanStrict() ?: defaults.ipv6,
+            localDiscovery = values["local_discovery"]?.toBooleanStrict() ?: defaults.localDiscovery,
+            proxy = proxy,
+            nodes = values["nodes"].orEmpty(),
+        )
+    }
+
+    /** Friends' files up to this size in bytes start without asking; 0 for none. */
+    fun autoAccept(): Long =
+        query("SELECT value FROM settings WHERE name = 'auto_accept'") { it.getText(0).toLongOrNull() }.singleOrNull()
+            ?: DEFAULT_AUTO_ACCEPT
+
+    fun setAutoAccept(bytes: Long) = update("INSERT OR REPLACE INTO settings (name, value) VALUES ('auto_accept', ?)", "$bytes")
+
+    fun saveSettings(settings: Settings) {
+        listOf(
+            "udp" to "${settings.udp}",
+            "ipv6" to "${settings.ipv6}",
+            "local_discovery" to "${settings.localDiscovery}",
+            "proxy" to
+                settings.proxy
+                    ?.kind
+                    ?.stored
+                    .orEmpty(),
+            "proxy_host" to settings.proxy?.host.orEmpty(),
+            "proxy_port" to "${settings.proxy?.port ?: 0}",
+            "nodes" to settings.nodes,
+        ).forEach { (name, value) -> update("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", name, value) }
+    }
+
+    // The events of a home's messages.
+
+    fun addBlob(
+        blob: BlobId,
+        file: File,
+    ) = update("INSERT OR REPLACE INTO blobs (blob, path) VALUES (?, ?)", blob.bytes, file.path)
+
+    fun blobPath(blob: BlobId): File? = query("SELECT path FROM blobs WHERE blob = ?", blob.bytes) { File(it.getText(0)) }.singleOrNull()
+
+    fun setMessageEvent(
+        id: MessageId,
+        event: EventId,
+    ) = update("UPDATE messages SET event = ? WHERE id = ?", event.bytes, id.value)
+
+    fun messageEvent(id: MessageId): EventId? =
+        query("SELECT event FROM messages WHERE id = ?", id.value) { row -> if (row.isNull(0)) null else EventId(Bytes.of(row.getBlob(0))) }
+            .singleOrNull()
+
+    /** The messages of [event]: a long message goes as several. */
+    fun messagesOf(event: EventId): List<Message> = query("$SELECT_MESSAGE WHERE event = ? ORDER BY id", event.bytes, row = ::message)
+
+    /** Messages with no event yet, oldest first. */
+    fun messagesWithoutEvent(): List<Message> = query("$SELECT_MESSAGE WHERE event IS NULL ORDER BY id", row = ::message)
+
+    fun setGroupMessageEvent(
+        id: MessageId,
+        event: EventId,
+    ) = update("UPDATE group_messages SET event = ? WHERE id = ?", event.bytes, id.value)
+
+    fun groupMessageEvent(id: MessageId): EventId? =
+        query("SELECT event FROM group_messages WHERE id = ?", id.value) { row ->
+            if (row.isNull(0)) null else EventId(Bytes.of(row.getBlob(0)))
+        }.singleOrNull()
+
+    // Events of linked accounts.
+
+    /** Keeps [events] that aren't here yet, in one transaction. */
+    fun addEvents(events: List<Triple<EventId, Event, Bytes>>) {
+        if (events.isEmpty()) return
+        db.execSQL("BEGIN")
+        try {
+            for ((i, event, bytes) in events) {
+                // Never earlier than the parents, so a fast clock can't move an event back in history.
+                val parents = event.parents.chunked(MAX_ARGS).flatMap { chunk -> effective(chunk) }
+                update(
+                    "INSERT OR IGNORE INTO sync_events (id, graph, rank, time, effective, kind, refers, parents, bytes) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    i.bytes,
+                    event.graph.bytes,
+                    event.rank.toLong(),
+                    event.time,
+                    (parents + event.time).max(),
+                    event.content.tag.toLong(),
+                    event.content.refersTo?.bytes,
+                    Bytes.concat(event.parents.map { it.bytes }),
+                    bytes,
+                )
+            }
+            db.execSQL("COMMIT")
+        } catch (e: Exception) {
+            db.execSQL("ROLLBACK")
+            throw e
+        }
+    }
+
+    private fun effective(ids: List<EventId>): List<Long> =
+        if (ids.isEmpty()) {
+            emptyList()
+        } else {
+            query("SELECT effective FROM sync_events WHERE id IN (${marks(ids.size)})", *ids.map { it.bytes }.toTypedArray()) {
+                it.getLong(0)
+            }
+        }
+
+    fun hasEvents(graph: GraphId): Boolean = query("SELECT 1 FROM sync_events WHERE graph = ? LIMIT 1", graph.bytes) { true }.isNotEmpty()
+
+    /** The index of every event here, which a replica starts from. */
+    fun eventIndex(): Index =
+        Index().apply {
+            query("SELECT id, graph, rank, parents, length(bytes) FROM sync_events") { row ->
+                val parents = row.getBlob(3)
+                add(
+                    EventId(Bytes.of(row.getBlob(0))),
+                    GraphId(Bytes.of(row.getBlob(1))),
+                    row.getLong(2).toULong(),
+                    (0 until parents.size / ID_SIZE).map { EventId(Bytes.of(parents.copyOfRange(it * ID_SIZE, (it + 1) * ID_SIZE))) },
+                    row.getLong(4).toInt(),
+                )
+            }
+        }
+
+    /** The bytes of those of [ids] that are here. */
+    fun eventBytes(ids: Collection<EventId>): Map<EventId, Bytes> =
+        ids
+            .chunked(MAX_ARGS)
+            .flatMap { chunk ->
+                query("SELECT id, bytes FROM sync_events WHERE id IN (${marks(chunk.size)})", *chunk.map { it.bytes }.toTypedArray()) {
+                    EventId(Bytes.of(it.getBlob(0))) to Bytes.of(it.getBlob(1))
+                }
+            }.toMap()
+
+    /** Those of [ids] that are here. */
+    fun events(ids: Collection<EventId>): List<StoredEvent> =
+        ids.chunked(MAX_ARGS).flatMap { chunk ->
+            query("$SELECT_EVENT WHERE id IN (${marks(chunk.size)})", *chunk.map { it.bytes }.toTypedArray(), row = ::storedEvent)
+        }
+
+    /** The events of [graph] by rank, then ID: the order the last writer wins in. */
+    fun eventsByRank(graph: GraphId): List<StoredEvent> =
+        query("$SELECT_EVENT WHERE graph = ? ORDER BY rank, id", graph.bytes, row = ::storedEvent)
+
+    /** The event in [row], if it's there. */
+    fun eventAt(row: Long): StoredEvent? = query("$SELECT_EVENT WHERE row = ?", row, row = ::storedEvent).singleOrNull()
+
+    /**
+     * Up to [limit] events of [graph] with content of the [kinds] (their tags), before [before] or the newest,
+     * newest first in display order.
+     */
+    fun shownEvents(
+        graph: GraphId,
+        kinds: Set<ULong>,
+        before: StoredEvent?,
+        limit: Int,
+    ): List<StoredEvent> =
+        query(
+            "$SELECT_EVENT WHERE graph = ? AND kind IN (${kinds.joinToString()}) AND (rank, effective, id) < (?, ?, ?) " +
+                "ORDER BY rank DESC, effective DESC, id DESC LIMIT ?",
+            graph.bytes,
+            before?.event?.rank?.toLong() ?: Long.MAX_VALUE,
+            before?.effective ?: Long.MAX_VALUE,
+            before?.id?.bytes ?: ByteArray(0),
+            limit.toLong(),
+            row = ::storedEvent,
+        )
+
+    /** The events of [graph] with content of the [kinds] above [rank], written at or after [since]. */
+    fun eventsAbove(
+        graph: GraphId,
+        kinds: Set<ULong>,
+        rank: Long,
+        since: Long,
+    ): List<StoredEvent> =
+        query(
+            "$SELECT_EVENT WHERE graph = ? AND kind IN (${kinds.joinToString()}) AND rank > ? AND time >= ? ORDER BY rank, id",
+            graph.bytes,
+            rank,
+            since,
+            row = ::storedEvent,
+        )
+
+    /** The events about any of [ids]: that they were sent or delivered, or that a file or call ended, and so on. */
+    fun eventsAbout(ids: Collection<EventId>): List<StoredEvent> =
+        ids.chunked(MAX_ARGS).flatMap { chunk ->
+            query("$SELECT_EVENT WHERE refers IN (${marks(chunk.size)})", *chunk.map { it.bytes }.toTypedArray(), row = ::storedEvent)
+        }
+
+    /** Gets the unsent messages and files in the group of [graph]. A message is unsent if no group message refers to it and no event marks it as sent, ended or refused. */
+    fun unsentGroupEvents(graph: GraphId): List<StoredEvent> =
+        query(
+            "$SELECT_EVENT e WHERE graph = ? AND kind IN ($SEND, $SEND_PRIVATELY, $FILE) " +
+                "AND NOT EXISTS (SELECT 1 FROM group_messages WHERE event = e.id) " +
+                "AND NOT EXISTS (SELECT 1 FROM sync_events m WHERE m.refers = e.id AND m.kind IN ($SENT, $FILE_ENDED, $REFUSED)) ORDER BY rank, id",
+            graph.bytes,
+            row = ::storedEvent,
+        )
+
+    /** Up to [limit] calls in any chat, the latest first. */
+    fun callEvents(limit: Int): List<StoredEvent> =
+        query("$SELECT_EVENT WHERE kind = $CALL_STARTED ORDER BY time DESC LIMIT ?", limit.toLong(), row = ::storedEvent)
+
+    private fun storedEvent(row: SQLiteStatement): StoredEvent {
+        val bytes = Bytes.of(row.getBlob(2))
+        return StoredEvent(row.getLong(0), EventId(Bytes.of(row.getBlob(1))), Event.decode(bytes).getOrThrow(), row.getLong(3))
+    }
+
+    private fun message(row: SQLiteStatement) =
+        Message(
+            id = MessageId(row.getLong(0)),
+            friend = FriendKey(row.getText(1)),
+            outgoing = row.getBoolean(2),
+            action = row.getBoolean(3),
+            text = row.getText(4),
+            time = row.getLong(5),
+            delivered = row.getBoolean(6),
+            file =
+                if (row.isNull(7)) {
+                    null
+                } else {
+                    FileTransfer(
+                        name = row.getText(7),
+                        size = row.getLong(8),
+                        state = FileState.of(row.getLong(9).toInt()),
+                        done = row.getLong(10),
+                        file = File(row.getText(11)),
+                    )
+                },
+            call =
+                if (row.isNull(12)) {
+                    null
+                } else {
+                    CallNote(row.getBoolean(12), CallOutcome.of(row.getLong(13).toInt()), row.getLong(14))
+                },
+        )
+
+    private fun update(
+        sql: String,
+        vararg args: Any?,
+    ) {
+        query(sql, *args) { }
+    }
+
+    /**
+     * Runs an INSERT and returns the id of the new row. The Android driver runs RETURNING as no query. Outside a
+     * transaction, it reads on another connection than it writes on, where `last_insert_rowid()` is 0.
+     */
+    private fun insert(
+        sql: String,
+        vararg args: Any?,
+    ): Long {
+        val own = !db.inTransaction()
+        if (own) db.execSQL("BEGIN")
+        try {
+            update(sql, *args)
+            val id = query("SELECT last_insert_rowid()") { it.getLong(0) }.single()
+            if (own) db.execSQL("COMMIT")
+            return id
+        } catch (e: Exception) {
+            if (own) db.execSQL("ROLLBACK")
+            throw e
+        }
+    }
+
+    private fun <T> query(
+        sql: String,
+        vararg args: Any?,
+        row: (SQLiteStatement) -> T,
+    ): List<T> =
+        db.prepare(sql).use { statement ->
+            args.forEachIndexed { i, arg ->
+                when (arg) {
+                    is String -> statement.bindText(i + 1, arg)
+                    is Long -> statement.bindLong(i + 1, arg)
+                    is Boolean -> statement.bindBoolean(i + 1, arg)
+                    is Int -> statement.bindLong(i + 1, arg.toLong())
+                    is ByteArray -> statement.bindBlob(i + 1, arg)
+                    is Bytes -> statement.bindBlob(i + 1, arg.toByteArray())
+                    null -> statement.bindNull(i + 1)
+                    else -> error("can't bind ${arg::class}")
+                }
+            }
+            buildList { while (statement.step()) add(row(statement)) }
+        }
+
+    private companion object {
+        const val SELECT_MESSAGE =
+            "SELECT id, friend, outgoing, action, text, time, delivered, file_name, file_size, file_state, file_done, file_path, " +
+                "call_video, call_outcome, call_seconds " +
+                "FROM messages"
+
+        const val SELECT_GROUP_MESSAGE =
+            "SELECT id, chat_id, peer_key, peer_name, outgoing, action, private, text, time, sent, to_key, to_name, " +
+                "file_name, file_size, file_state, file_done, file_path FROM group_messages"
+
+        const val SELECT_GROUP_FILE =
+            "SELECT id, chat_id, peer_key, peer_name, outgoing, action, private, text, time, sent, to_key, to_name, " +
+                "file_name, file_size, file_state, file_done, file_path, file_info FROM group_messages"
+
+        const val SELECT_EVENT = "SELECT row, id, bytes, effective FROM sync_events"
+
+        /** Bound arguments per query: older SQLite takes up to 999. */
+        const val MAX_ARGS = 500
+
+        /** The bytes in an event ID. */
+        const val ID_SIZE = 32
+
+        /** The content tags that the queries look for. */
+        const val SEND = 1
+        const val SENT = 2
+        const val FILE = 5
+        const val FILE_ENDED = 6
+        const val CALL_STARTED = 8
+        const val SEND_PRIVATELY = 11
+        const val REFUSED = 18
+
+        const val SCHEMA_VERSION = 6
+
+        /** What takes each version to the next: the first takes 1 to 2. [SCHEMA] makes the newest at once. */
+        val MIGRATIONS =
+            listOf<Store.() -> Unit>(
+                {
+                    // Some version 1 stores, made by test builds, have these already.
+                    addColumn("messages", "call_video INTEGER")
+                    addColumn("messages", "call_outcome INTEGER")
+                    addColumn("messages", "call_seconds INTEGER")
+                },
+                {
+                    MUTE_COLUMNS.forEach { addColumn("friends", it) }
+                    (MUTE_COLUMNS + GROUP_MUTE_COLUMN).forEach { addColumn("groups", it) }
+                    // Groups only notified of mentions before: they stay that way until unmuted.
+                    db.execSQL("UPDATE groups SET muted = 1, mute_mentions = 1")
+                    db.execSQL(CALLS_INDEX)
+                },
+                {
+                    DRAFT_COLUMNS.forEach {
+                        addColumn("friends", it)
+                        addColumn("groups", it)
+                    }
+                },
+                {
+                    addColumn("friends", NICKNAME_COLUMN)
+                    GROUP_COLUMNS.forEach { addColumn("groups", it) }
+                    RECIPIENT_COLUMNS.forEach { addColumn("group_messages", it) }
+                    addColumn("group_invites", KIND_COLUMN)
+                    db.execSQL(IGNORED_PEERS)
+                },
+                {
+                    FRIEND_SWITCHES.forEach { addColumn("friends", it) }
+                    SYNC_EVENTS.forEach(db::execSQL)
+                    addColumn("messages", EVENT_COLUMN)
+                    addColumn("group_messages", EVENT_COLUMN)
+                    GROUP_FILE_COLUMNS.forEach { addColumn("group_messages", it) }
+                    EVENT_INDEXES.forEach(db::execSQL)
+                    db.execSQL(BLOBS)
+                },
+            )
+
+        /** A mute: [Mute.until] is muted_until, NULL for good. */
+        val MUTE_COLUMNS = listOf("muted INTEGER NOT NULL DEFAULT 0", "muted_until INTEGER")
+        const val GROUP_MUTE_COLUMN = "mute_mentions INTEGER NOT NULL DEFAULT 0"
+
+        /** The unsent text of a chat and the [Reply] it makes, if any: draft_reply is NULL for none. */
+        val DRAFT_COLUMNS = listOf("draft TEXT NOT NULL DEFAULT ''", "draft_reply_name TEXT", "draft_reply TEXT")
+        const val DRAFT = "draft, draft_reply_name, draft_reply"
+        const val SET_DRAFT = "draft = ?, draft_reply_name = ?, draft_reply = ?"
+
+        /** A local name for a friend. Empty for their own name. */
+        const val NICKNAME_COLUMN = "nickname TEXT NOT NULL DEFAULT ''"
+
+        /** The columns for [Friend.hideAfterZero] and [Friend.picturesAsQoi]. */
+        val FRIEND_SWITCHES = listOf("hide_after_zero INTEGER NOT NULL DEFAULT 0", "pictures_as_qoi INTEGER NOT NULL DEFAULT 0")
+
+        /** A [GroupKind], for groups and invites. */
+        const val KIND_COLUMN = "kind INTEGER NOT NULL DEFAULT 0"
+
+        /** The [Recipient] of a private group draft or outgoing private message. */
+        val RECIPIENT_COLUMNS = listOf("to_key TEXT", "to_name TEXT")
+        val GROUP_COLUMNS = listOf(KIND_COLUMN, "relay_bot TEXT", "draft_to_key TEXT", "draft_to_name TEXT")
+
+        const val IGNORED_PEERS =
+            "CREATE TABLE ignored_peers (chat_id TEXT NOT NULL, peer_key TEXT NOT NULL, PRIMARY KEY (chat_id, peer_key))"
+
+        const val CALLS_INDEX = "CREATE INDEX messages_calls ON messages (id) WHERE call_outcome IS NOT NULL"
+
+        /** Columns of a group file. Besides those of friend files, the share hash and the info. */
+        val GROUP_FILE_COLUMNS =
+            listOf(
+                "file_name TEXT",
+                "file_size INTEGER",
+                "file_state INTEGER",
+                "file_done INTEGER",
+                "file_path TEXT",
+                "file_hash BLOB",
+                "file_info BLOB",
+            )
+
+        /** On a home: the file of each blob, for the devices to fetch. */
+        const val BLOBS = "CREATE TABLE blobs (blob BLOB PRIMARY KEY, path TEXT NOT NULL)"
+
+        /** On a home: the event ID of a message for the devices. */
+        const val EVENT_COLUMN = "event BLOB"
+
+        val EVENT_INDEXES =
+            listOf(
+                "CREATE INDEX messages_by_event ON messages (event) WHERE event IS NOT NULL",
+                "CREATE INDEX group_messages_by_event ON group_messages (event) WHERE event IS NOT NULL",
+            )
+
+        /**
+         * The events of a linked account. The row of an event is the [MessageId] of the message it shows. Effective
+         * is the display time, never before the parents. Refers is the event it is about, and parents holds the
+         * parent IDs one after another.
+         */
+        val SYNC_EVENTS =
+            listOf(
+                """
+                CREATE TABLE sync_events (
+                    row INTEGER PRIMARY KEY,
+                    id BLOB NOT NULL UNIQUE,
+                    graph BLOB NOT NULL,
+                    rank INTEGER NOT NULL,
+                    time INTEGER NOT NULL,
+                    effective INTEGER NOT NULL,
+                    kind INTEGER NOT NULL,
+                    refers BLOB,
+                    parents BLOB NOT NULL,
+                    bytes BLOB NOT NULL
+                )
+                """,
+                "CREATE INDEX sync_events_shown ON sync_events (graph, rank, effective, id)",
+                "CREATE INDEX sync_events_refers ON sync_events (refers) WHERE refers IS NOT NULL",
+                "CREATE INDEX sync_events_calls ON sync_events (time) WHERE kind = $CALL_STARTED",
+            )
+
+        val SCHEMA =
+            listOf(
+                """
+                CREATE TABLE friends (
+                    key TEXT PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
+                    status_message TEXT NOT NULL DEFAULT '',
+                    unread INTEGER NOT NULL DEFAULT 0,
+                    avatar_hash TEXT NOT NULL DEFAULT '',
+                    muted INTEGER NOT NULL DEFAULT 0,
+                    muted_until INTEGER,
+                    draft TEXT NOT NULL DEFAULT '',
+                    draft_reply_name TEXT,
+                    draft_reply TEXT,
+                    nickname TEXT NOT NULL DEFAULT '',
+                    hide_after_zero INTEGER NOT NULL DEFAULT 0,
+                    pictures_as_qoi INTEGER NOT NULL DEFAULT 0
+                )
+                """,
+                """
+                CREATE TABLE messages (
+                    id INTEGER PRIMARY KEY,
+                    friend TEXT NOT NULL,
+                    outgoing INTEGER NOT NULL,
+                    action INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    time INTEGER NOT NULL,
+                    delivered INTEGER NOT NULL,
+                    -- Set for files only.
+                    file_name TEXT,
+                    file_size INTEGER,
+                    file_state INTEGER,
+                    file_done INTEGER,
+                    file_id TEXT,
+                    file_path TEXT,
+                    -- Set for calls only.
+                    call_video INTEGER,
+                    call_outcome INTEGER,
+                    call_seconds INTEGER,
+                    event BLOB
+                )
+                """,
+                "CREATE INDEX messages_by_friend ON messages (friend, id)",
+                CALLS_INDEX,
+                "CREATE TABLE requests (key TEXT PRIMARY KEY, message TEXT NOT NULL, time INTEGER NOT NULL)",
+                """
+                CREATE TABLE groups (
+                    chat_id TEXT PRIMARY KEY,
+                    unread INTEGER NOT NULL DEFAULT 0,
+                    muted INTEGER NOT NULL DEFAULT 0,
+                    muted_until INTEGER,
+                    mute_mentions INTEGER NOT NULL DEFAULT 0,
+                    draft TEXT NOT NULL DEFAULT '',
+                    draft_reply_name TEXT,
+                    draft_reply TEXT,
+                    kind INTEGER NOT NULL DEFAULT 0,
+                    relay_bot TEXT,
+                    draft_to_key TEXT,
+                    draft_to_name TEXT
+                )
+                """,
+                """
+                CREATE TABLE group_messages (
+                    id INTEGER PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    peer_key TEXT NOT NULL,
+                    peer_name TEXT NOT NULL,
+                    outgoing INTEGER NOT NULL,
+                    action INTEGER NOT NULL,
+                    private INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    time INTEGER NOT NULL,
+                    sent INTEGER NOT NULL,
+                    to_key TEXT,
+                    to_name TEXT,
+                    event BLOB,
+                    file_name TEXT,
+                    file_size INTEGER,
+                    file_state INTEGER,
+                    file_done INTEGER,
+                    file_path TEXT,
+                    file_hash BLOB,
+                    file_info BLOB
+                )
+                """,
+                "CREATE INDEX group_messages_by_group ON group_messages (chat_id, id)",
+                """
+                CREATE TABLE group_invites (
+                    friend TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    data TEXT NOT NULL,
+                    time INTEGER NOT NULL,
+                    kind INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (friend, data)
+                )
+                """,
+                IGNORED_PEERS,
+                "CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            ) + SYNC_EVENTS + EVENT_INDEXES + BLOBS
+    }
+}

@@ -40,6 +40,14 @@ JAVA_METHOD (void, toxConferenceSetMaxOffline,
   );
 }
 
+JAVA_METHOD (void, toxConferenceInvite,
+  jint instanceNumber, jint friendNumber, jint conferenceNumber)
+{
+  return instances.with_instance_ign (env, instanceNumber,
+    tox_conference_invite, friendNumber, conferenceNumber
+  );
+}
+
 JAVA_METHOD (jint, toxConferenceJoin,
   jint instanceNumber, jint friendNumber, jbyteArray cookie)
 {
@@ -156,6 +164,32 @@ JAVA_METHOD (jboolean, toxConferencePeerNumberIsOurs,
   );
 }
 
+JAVA_METHOD (void, toxFileControl,
+  jint instanceNumber, jint friendNumber, jint fileNumber, jint control)
+{
+  return instances.with_instance_ign (env, instanceNumber,
+    tox_file_control, friendNumber, fileNumber, Enum::valueOf<Tox_File_Control> (env, control)
+  );
+}
+
+JAVA_METHOD (void, toxFileSeek,
+  jint instanceNumber, jint friendNumber, jint fileNumber, jlong position)
+{
+  return instances.with_instance_ign (env, instanceNumber,
+    tox_file_seek, friendNumber, fileNumber, position
+  );
+}
+
+JAVA_METHOD (jbyteArray, toxFileGetFileId,
+  jint instanceNumber, jint friendNumber, jint fileNumber)
+{
+  uint8_t result[TOX_FILE_ID_LENGTH];
+  return instances.with_instance_err (env, instanceNumber,
+    [&] (bool) { return toJavaArray (env, result); },
+    tox_file_get_file_id, friendNumber, fileNumber, result
+  );
+}
+
 JAVA_METHOD (jint, toxFileSend,
   jint instanceNumber, jint friendNumber, jint kind, jlong fileSize, jbyteArray fileId, jbyteArray filename)
 {
@@ -164,6 +198,15 @@ JAVA_METHOD (jint, toxFileSend,
   auto filenameData = fromJavaArray (env, filename);
   return instances.with_instance_err (env, instanceNumber,
     identity, tox_file_send, friendNumber, kind, fileSize, fileIdData, filenameData.data (), filenameData.size ()
+  );
+}
+
+JAVA_METHOD (void, toxFileSendChunk,
+  jint instanceNumber, jint friendNumber, jint fileNumber, jlong position, jbyteArray data)
+{
+  auto dataData = fromJavaArray (env, data);
+  return instances.with_instance_ign (env, instanceNumber,
+    tox_file_send_chunk, friendNumber, fileNumber, position, dataData.data (), dataData.size ()
   );
 }
 
@@ -237,6 +280,14 @@ JAVA_METHOD (jboolean, toxFriendGetTyping,
 {
   return instances.with_instance_err (env, instanceNumber,
     identity, tox_friend_get_typing, friendNumber
+  );
+}
+
+JAVA_METHOD (void, toxSelfSetTyping,
+  jint instanceNumber, jint friendNumber, jboolean typing)
+{
+  return instances.with_instance_ign (env, instanceNumber,
+    tox_self_set_typing, friendNumber, typing
   );
 }
 
@@ -358,7 +409,7 @@ JAVA_METHOD (jint, toxGroupSelfGetRole,
   );
 }
 
-JAVA_METHOD (jint, toxGroupSelfGetPeerId,
+JAVA_METHOD (jint, toxGroupSelfGetPeerNumber,
   jint instanceNumber, jint groupNumber)
 {
   return instances.with_instance_err (env, instanceNumber,
@@ -470,11 +521,11 @@ JAVA_METHOD (jint, toxGroupSendMessage,
 }
 
 JAVA_METHOD (jint, toxGroupSendPrivateMessage,
-  jint instanceNumber, jint groupNumber, jint peerId, jint messageType, jbyteArray message)
+  jint instanceNumber, jint groupNumber, jint peerNumber, jint messageType, jbyteArray message)
 {
   auto messageData = fromJavaArray (env, message);
   return instances.with_instance_err (env, instanceNumber,
-    identity, tox_group_send_private_message, groupNumber, peerId, Enum::valueOf<Tox_Message_Type> (env, messageType), messageData.data (), messageData.size ()
+    identity, tox_group_send_private_message, groupNumber, peerNumber, Enum::valueOf<Tox_Message_Type> (env, messageType), messageData.data (), messageData.size ()
   );
 }
 
@@ -488,11 +539,11 @@ JAVA_METHOD (void, toxGroupSendCustomPacket,
 }
 
 JAVA_METHOD (void, toxGroupSendCustomPrivatePacket,
-  jint instanceNumber, jint groupNumber, jint peerId, jboolean lossless, jbyteArray data)
+  jint instanceNumber, jint groupNumber, jint peerNumber, jboolean lossless, jbyteArray data)
 {
   auto dataData = fromJavaArray (env, data);
   return instances.with_instance_ign (env, instanceNumber,
-    tox_group_send_custom_private_packet, groupNumber, peerId, lossless, dataData.data (), dataData.size ()
+    tox_group_send_custom_private_packet, groupNumber, peerNumber, lossless, dataData.data (), dataData.size ()
   );
 }
 
@@ -557,26 +608,26 @@ JAVA_METHOD (void, toxGroupSetPeerLimit,
 }
 
 JAVA_METHOD (void, toxGroupSetIgnore,
-  jint instanceNumber, jint groupNumber, jint peerId, jboolean ignore)
+  jint instanceNumber, jint groupNumber, jint peerNumber, jboolean ignore)
 {
   return instances.with_instance_ign (env, instanceNumber,
-    tox_group_set_ignore, groupNumber, peerId, ignore
+    tox_group_set_ignore, groupNumber, peerNumber, ignore
   );
 }
 
 JAVA_METHOD (void, toxGroupSetRole,
-  jint instanceNumber, jint groupNumber, jint peerId, jint role)
+  jint instanceNumber, jint groupNumber, jint peerNumber, jint role)
 {
   return instances.with_instance_ign (env, instanceNumber,
-    tox_group_set_role, groupNumber, peerId, Enum::valueOf<Tox_Group_Role> (env, role)
+    tox_group_set_role, groupNumber, peerNumber, Enum::valueOf<Tox_Group_Role> (env, role)
   );
 }
 
 JAVA_METHOD (void, toxGroupKickPeer,
-  jint instanceNumber, jint groupNumber, jint peerId)
+  jint instanceNumber, jint groupNumber, jint peerNumber)
 {
   return instances.with_instance_ign (env, instanceNumber,
-    tox_group_kick_peer, groupNumber, peerId
+    tox_group_kick_peer, groupNumber, peerNumber
   );
 }
 
@@ -625,6 +676,21 @@ JAVA_METHOD (jbyteArray, toxGroupPeerGetPublicKey,
   );
 }
 
+extern "C" JNIEXPORT jint JNICALL JAVA_METHOD_NAME (toxVersionMajor) (JNIEnv *, jclass)
+{
+  return tox_version_major ();
+}
+
+extern "C" JNIEXPORT jint JNICALL JAVA_METHOD_NAME (toxVersionMinor) (JNIEnv *, jclass)
+{
+  return tox_version_minor ();
+}
+
+extern "C" JNIEXPORT jint JNICALL JAVA_METHOD_NAME (toxVersionPatch) (JNIEnv *, jclass)
+{
+  return tox_version_patch ();
+}
+
 JAVA_METHOD (jbyteArray, toxGetSavedata,
   jint instanceNumber)
 {
@@ -636,22 +702,22 @@ JAVA_METHOD (jbyteArray, toxGetSavedata,
 }
 
 JAVA_METHOD (void, toxBootstrap,
-  jint instanceNumber, jstring host, jint port, jbyteArray publicKey)
+  jint instanceNumber, jstring host, jint port, jbyteArray dhtId)
 {
-  auto publicKeyData = fromJavaArray (env, publicKey);
-  tox4j_assert (!publicKey || publicKeyData.size () == TOX_DHT_ID_SIZE);
+  auto dhtIdData = fromJavaArray (env, dhtId);
+  tox4j_assert (!dhtId || dhtIdData.size () == TOX_DHT_ID_SIZE);
   return instances.with_instance_ign (env, instanceNumber,
-    tox_bootstrap, UTFChars (env, host).data (), port, publicKeyData
+    tox_bootstrap, UTFChars (env, host).data (), port, dhtIdData
   );
 }
 
 JAVA_METHOD (void, toxAddTcpRelay,
-  jint instanceNumber, jstring host, jint port, jbyteArray publicKey)
+  jint instanceNumber, jstring host, jint port, jbyteArray dhtId)
 {
-  auto publicKeyData = fromJavaArray (env, publicKey);
-  tox4j_assert (!publicKey || publicKeyData.size () == TOX_DHT_ID_SIZE);
+  auto dhtIdData = fromJavaArray (env, dhtId);
+  tox4j_assert (!dhtId || dhtIdData.size () == TOX_DHT_ID_SIZE);
   return instances.with_instance_ign (env, instanceNumber,
-    tox_add_tcp_relay, UTFChars (env, host).data (), port, publicKeyData
+    tox_add_tcp_relay, UTFChars (env, host).data (), port, dhtIdData
   );
 }
 
@@ -670,16 +736,9 @@ JAVA_METHOD (jbyteArray, toxIterate,
   return instances.with_instance (env, instanceNumber,
     [=] (Tox *self, Events &events) -> jbyteArray
       {
-        tox_iterate(self, &events);
-        if (events.ByteSizeLong () == 0)
-          return nullptr;
-
-        std::vector<char> buffer (events.ByteSizeLong ());
-        if (!events.SerializeToArray (buffer.data (), buffer.size ()))
-          return nullptr;
-        events.Clear ();
-
-        return toJavaArray (env, buffer);
+        tox_iterate (self, &events);
+        std::vector<uint8_t> taken = events.take ();
+        return taken.empty () ? nullptr : toJavaArray (env, taken);
       }
   );
 }
@@ -783,57 +842,6 @@ JAVA_METHOD (jintArray, toxSelfGetFriendList,
 {
   return instances.with_instance_noerr (env, instanceNumber,
     get_vector<uint32_t, tox_self_get_friend_list_size, tox_self_get_friend_list, jint>::make
-  );
-}
-
-JAVA_METHOD (void, toxSelfSetTyping,
-  jint instanceNumber, jint friendNumber, jboolean typing)
-{
-  return instances.with_instance_ign (env, instanceNumber,
-    tox_self_set_typing, friendNumber, typing
-  );
-}
-
-JAVA_METHOD (void, toxFileControl,
-  jint instanceNumber, jint friendNumber, jint fileNumber, jint control)
-{
-  return instances.with_instance_ign (env, instanceNumber,
-    tox_file_control, friendNumber, fileNumber, Enum::valueOf<Tox_File_Control> (env, control)
-  );
-}
-
-JAVA_METHOD (void, toxFileSeek,
-  jint instanceNumber, jint friendNumber, jint fileNumber, jlong position)
-{
-  return instances.with_instance_ign (env, instanceNumber,
-    tox_file_seek, friendNumber, fileNumber, position
-  );
-}
-
-JAVA_METHOD (jbyteArray, toxFileGetFileId,
-  jint instanceNumber, jint friendNumber, jint fileNumber)
-{
-  uint8_t result[TOX_FILE_ID_LENGTH];
-  return instances.with_instance_err (env, instanceNumber,
-    [&] (bool) { return toJavaArray (env, result); },
-    tox_file_get_file_id, friendNumber, fileNumber, result
-  );
-}
-
-JAVA_METHOD (void, toxFileSendChunk,
-  jint instanceNumber, jint friendNumber, jint fileNumber, jlong position, jbyteArray data)
-{
-  auto dataData = fromJavaArray (env, data);
-  return instances.with_instance_ign (env, instanceNumber,
-    tox_file_send_chunk, friendNumber, fileNumber, position, dataData.data (), dataData.size ()
-  );
-}
-
-JAVA_METHOD (void, toxConferenceInvite,
-  jint instanceNumber, jint friendNumber, jint conferenceNumber)
-{
-  return instances.with_instance_ign (env, instanceNumber,
-    tox_conference_invite, friendNumber, conferenceNumber
   );
 }
 

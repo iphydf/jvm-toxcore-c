@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The foreground in one colour, for themed icons: the 'K is cut out of the
+     padlock, in the padlock's own coordinates. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="400"
+    android:viewportHeight="400">
+    <group
+        android:pivotX="128"
+        android:pivotY="128"
+        android:scaleX="0.729167"
+        android:scaleY="0.729167"
+        android:translateX="72"
+        android:translateY="66.444">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M128.06 -0.25C159.08 -0.25 190.08 20.5 190.03 62L190 92H205C222.93 91.42 235 104.06 235 122V226C235 244.02 222.98 256.56 205 256.5L51 256C32.94 255.94 21 244.08 21 226V122C21 104.35 32.06 92 50 92H66V62C66 20.5 97.04 -0.25 128.06 -0.25ZM118.09 183.59V146.22H92.22V232.47H118.09V216.66L138.79 197.83L170.42 232.47H203.48L156.76 181.29L195.29 146.22H159.06ZM128 25C106.94 25 92 41.2 92 60C92 78.8 107 94 136 91C135 99 133 102 128 110C156 100 164 80.47 164 60C164 40.48 149.06 25 128 25ZM81.44 157.72C81.43 152.71 78.37 148.22 73.71 146.38C69.06 144.54 63.75 145.72 60.32 149.36C56.89 153.01 56.03 158.38 58.15 162.91C60.27 167.45 64.94 170.23 69.94 169.94C69.94 172.81 67.06 177.84 59.87 182.88L62.03 187.19C74.25 182.16 81.44 172.09 81.44 157.72Z" />
+    </group>
+</vector>

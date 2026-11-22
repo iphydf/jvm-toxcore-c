@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+  <!-- Full-bleed for Android's adaptive icons, which show only the middle
+       two thirds, in the launcher's shape. -->
+  <defs>
+    <linearGradient id="k" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8f66ff"/>
+      <stop offset="1" stop-color="#5531c9"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="400" fill="url(#k)"/>
+  <!-- The Tox padlock, with the speech bubble in its shackle. -->
+  <path transform="translate(200 194.44) scale(0.72917) translate(-128 -128)" fill="#fff" fill-rule="evenodd"
+    d="M128.06,-0.25C97.04,-0.25 66,20.5 66,62l0,30 -16,0c-17.94,0 -29,12.35 -29,30l0,104c0,18.08 11.94,29.94 30,30l154,0.5c17.98,0.06 30,-12.48 30,-30.5l0,-104c0,-17.94 -12.07,-30.58 -30,-30l-15,0 0.03,-30C190.08,20.5 159.08,-0.25 128.06,-0.25ZM128,25c21.06,0 36,15.48 36,35 0,20.47 -8,40 -36,50 5,-8 7,-11 8,-19C107,94 92,78.8 92,60 92,41.2 106.94,25 128,25Z"/>
+  <!-- 'K, as in "OK", said by the speech bubble. -->
+  <g transform="translate(200.11 195.15) scale(1.0482) translate(-200 -200)">
+  <path fill="#5531c9"
+      d="M 193 238 V 212 H 175 V 272 H 193 V 261 L 207.4 247.9 L 229.4 272 H 252.4 L 219.9 236.4 L 246.7 212 H 221.5 Z
+         M 167.5 220 C 167.5 230 162.5 237 154 240.5 L 152.5 237.5 C 157.5 234 159.5 230.5 159.5 228.5 A 8.5 8.5 0 1 1 167.5 220 Z"/>
+  </g>
+</svg>

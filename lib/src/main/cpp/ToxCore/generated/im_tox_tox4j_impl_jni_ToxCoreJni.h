@@ -49,6 +49,14 @@ JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxConferenceSetMax
 
 /*
  * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
+ * Method:    toxConferenceInvite
+ * Signature: (III)V
+ */
+JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxConferenceInvite
+  (JNIEnv *, jclass, jint, jint, jint);
+
+/*
+ * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
  * Method:    toxConferenceJoin
  * Signature: (II[B)I
  */
@@ -153,11 +161,43 @@ JNIEXPORT jboolean JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxConferencePe
 
 /*
  * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
+ * Method:    toxFileControl
+ * Signature: (IIII)V
+ */
+JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFileControl
+  (JNIEnv *, jclass, jint, jint, jint, jint);
+
+/*
+ * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
+ * Method:    toxFileSeek
+ * Signature: (IIIJ)V
+ */
+JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFileSeek
+  (JNIEnv *, jclass, jint, jint, jint, jlong);
+
+/*
+ * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
+ * Method:    toxFileGetFileId
+ * Signature: (III)[B
+ */
+JNIEXPORT jbyteArray JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFileGetFileId
+  (JNIEnv *, jclass, jint, jint, jint);
+
+/*
+ * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
  * Method:    toxFileSend
  * Signature: (IIIJ[B[B)I
  */
 JNIEXPORT jint JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFileSend
   (JNIEnv *, jclass, jint, jint, jint, jlong, jbyteArray, jbyteArray);
+
+/*
+ * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
+ * Method:    toxFileSendChunk
+ * Signature: (IIIJ[B)V
+ */
+JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFileSendChunk
+  (JNIEnv *, jclass, jint, jint, jint, jlong, jbyteArray);
 
 /*
  * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
@@ -222,6 +262,14 @@ JNIEXPORT jlong JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFriendGetLastOn
  */
 JNIEXPORT jboolean JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFriendGetTyping
   (JNIEnv *, jclass, jint, jint);
+
+/*
+ * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
+ * Method:    toxSelfSetTyping
+ * Signature: (IIZ)V
+ */
+JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxSelfSetTyping
+  (JNIEnv *, jclass, jint, jint, jboolean);
 
 /*
  * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
@@ -329,10 +377,10 @@ JNIEXPORT jint JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxGroupSelfGetRole
 
 /*
  * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
- * Method:    toxGroupSelfGetPeerId
+ * Method:    toxGroupSelfGetPeerNumber
  * Signature: (II)I
  */
-JNIEXPORT jint JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxGroupSelfGetPeerId
+JNIEXPORT jint JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxGroupSelfGetPeerNumber
   (JNIEnv *, jclass, jint, jint);
 
 /*
@@ -569,11 +617,35 @@ JNIEXPORT jbyteArray JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxGroupPeerG
 
 /*
  * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
+ * Method:    toxVersionMajor
+ * Signature: ()I
+ */
+JNIEXPORT jint JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxVersionMajor
+  (JNIEnv *, jclass);
+
+/*
+ * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
+ * Method:    toxVersionMinor
+ * Signature: ()I
+ */
+JNIEXPORT jint JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxVersionMinor
+  (JNIEnv *, jclass);
+
+/*
+ * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
+ * Method:    toxVersionPatch
+ * Signature: ()I
+ */
+JNIEXPORT jint JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxVersionPatch
+  (JNIEnv *, jclass);
+
+/*
+ * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
  * Method:    toxNew
- * Signature: ([B)I
+ * Signature: (ZZZZILjava/lang/String;IIIIZI[BZZZ)I
  */
 JNIEXPORT jint JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxNew
-  (JNIEnv *, jclass, jbyteArray);
+  (JNIEnv *, jclass, jboolean, jboolean, jboolean, jboolean, jint, jstring, jint, jint, jint, jint, jboolean, jint, jbyteArray, jboolean, jboolean, jboolean);
 
 /*
  * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
@@ -718,54 +790,6 @@ JNIEXPORT jint JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxSelfGetStatus
  */
 JNIEXPORT jintArray JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxSelfGetFriendList
   (JNIEnv *, jclass, jint);
-
-/*
- * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
- * Method:    toxSelfSetTyping
- * Signature: (IIZ)V
- */
-JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxSelfSetTyping
-  (JNIEnv *, jclass, jint, jint, jboolean);
-
-/*
- * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
- * Method:    toxFileControl
- * Signature: (IIII)V
- */
-JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFileControl
-  (JNIEnv *, jclass, jint, jint, jint, jint);
-
-/*
- * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
- * Method:    toxFileSeek
- * Signature: (IIIJ)V
- */
-JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFileSeek
-  (JNIEnv *, jclass, jint, jint, jint, jlong);
-
-/*
- * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
- * Method:    toxFileGetFileId
- * Signature: (III)[B
- */
-JNIEXPORT jbyteArray JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFileGetFileId
-  (JNIEnv *, jclass, jint, jint, jint);
-
-/*
- * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
- * Method:    toxFileSendChunk
- * Signature: (IIIJ[B)V
- */
-JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxFileSendChunk
-  (JNIEnv *, jclass, jint, jint, jint, jlong, jbyteArray);
-
-/*
- * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
- * Method:    toxConferenceInvite
- * Signature: (III)V
- */
-JNIEXPORT void JNICALL Java_im_tox_tox4j_impl_jni_ToxCoreJni_toxConferenceInvite
-  (JNIEnv *, jclass, jint, jint, jint);
 
 /*
  * Class:     im_tox_tox4j_impl_jni_ToxCoreJni
